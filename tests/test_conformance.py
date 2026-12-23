@@ -209,6 +209,33 @@ class TestTemporalReplay:
                 assert action["actual_cost"] == {"wall_seconds": 16}
                 assert action["execution_status"] == "executed"
 
+    def test_proposed_before_completed_after_stripped(self, store):
+        """An intervention PROPOSED before a decision but COMPLETED afterward
+        must NOT expose its results during replay."""
+        store.add("intervention", id="int_delayed", investigation_id="inv1",
+                  name="delayed experiment", intended_purpose="verify",
+                  fidelity=1, execution_status="executed",
+                  actual_result={"improvement": 0.3},
+                  actual_cost={"wall_seconds": 600},
+                  execution_provenance="directly_observed",
+                  created_at=_ts(1),
+                  outcome_available_at=_ts(10))  # completed AFTER dp
+        store.add("decision_point", id="dp_mid", investigation_id="inv1",
+                  sequence=1, objective="decide before delayed results",
+                  evidence_known=["int_delayed"],
+                  uncertainty_summary="waiting for results",
+                  eligible_actions=["int_delayed"],
+                  selected_action={"status": "unknown"},
+                  selection_rationale="results not yet available",
+                  selection_policy="manual", selection_policy_version="1",
+                  created_at=_ts(5))
+        proj = store.decision_time_projection("dp_mid")
+        for action in proj["eligible_actions"]:
+            if action.get("id") == "int_delayed":
+                # proposed at _ts(1) BUT outcome at _ts(10) — after dp at _ts(5)
+                assert action["actual_result"] == {"status": "not_yet"}
+                assert action["execution_status"] == {"status": "not_yet"}
+
     def test_future_evidence_excluded(self, store):
         store.add("intervention", id="int1", investigation_id="inv1",
                   name="probe", intended_purpose="baseline",
@@ -406,6 +433,69 @@ class TestReferenceIntegrity:
         problems = store.validate()
         assert any("dangling" in p and "kc_missing" in p
                    for p in problems), problems
+
+
+class TestClaimVersionValidation:
+    def test_matching_version_validates(self, store):
+        store.add("knowledge_claim", id="kc1", version="1",
+                  statement="x", knowledge_type="scoped_finding",
+                  source_evidence_refs=["obs_placeholder"], derivation_method="measured",
+                  applicability_conditions="c", exclusion_conditions="e",
+                  adjudication_status="unadjudicated")
+        store.add("observation", id="obs_placeholder", investigation_id="inv1",
+                  intervention_id="int_placeholder", measured_property="x",
+                  value=1, conditions="c", instrument="i",
+                  provenance="directly_observed", created_at=_ts(0))
+        store.add("intervention", id="int_placeholder", investigation_id="inv1",
+                  name="placeholder", intended_purpose="ref target",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"ok": True})
+        store.add("decision_point", id="dp1", investigation_id="inv1",
+                  sequence=1, objective="o", evidence_known=["obs_placeholder"],
+                  uncertainty_summary="u", eligible_actions=["int_placeholder"],
+                  selected_action={"status": "unknown"},
+                  selection_rationale="r",
+                  selection_policy="p", selection_policy_version="1",
+                  created_at=_ts(1))
+        store.add("knowledge_application", id="ka1",
+                  knowledge_claim_id="kc1", knowledge_claim_version="1",
+                  target_decision_id="dp1",
+                  applicability_assessment="applicable",
+                  applicability_rationale="conditions hold",
+                  action_influenced="applied",
+                  revalidation_required="on change")
+        assert store.validate() == []
+
+    def test_mismatched_version_flagged(self, store):
+        store.add("knowledge_claim", id="kc1", version="2",
+                  statement="revised", knowledge_type="scoped_finding",
+                  source_evidence_refs=["obs_placeholder"], derivation_method="measured",
+                  applicability_conditions="c", exclusion_conditions="e",
+                  adjudication_status="unadjudicated")
+        store.add("observation", id="obs_placeholder", investigation_id="inv1",
+                  intervention_id="int_placeholder", measured_property="x",
+                  value=1, conditions="c", instrument="i",
+                  provenance="directly_observed", created_at=_ts(0))
+        store.add("intervention", id="int_placeholder", investigation_id="inv1",
+                  name="placeholder", intended_purpose="ref target",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"ok": True})
+        store.add("decision_point", id="dp1", investigation_id="inv1",
+                  sequence=1, objective="o", evidence_known=["obs_placeholder"],
+                  uncertainty_summary="u", eligible_actions=["int_placeholder"],
+                  selected_action={"status": "unknown"},
+                  selection_rationale="r",
+                  selection_policy="p", selection_policy_version="1",
+                  created_at=_ts(1))
+        store.add("knowledge_application", id="ka1",
+                  knowledge_claim_id="kc1", knowledge_claim_version="1",
+                  target_decision_id="dp1",
+                  applicability_assessment="applicable",
+                  applicability_rationale="conditions hold",
+                  action_influenced="applied",
+                  revalidation_required="on change")
+        problems = store.validate()
+        assert any("version" in p and "does not match" in p for p in problems)
 
 
 class TestManifest:

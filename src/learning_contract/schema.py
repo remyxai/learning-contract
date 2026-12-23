@@ -102,8 +102,15 @@ SCHEMAS = {
         # cost convention (LC-3c audit): dict with named units
         # {reasoning_tokens, api_usd, compute_minutes, wall_minutes}; omit N/A units
         "actual_cost": (False, True),
-        "created_at": (False, False),         # when the intervention was recorded;
-                                              # required for commitment temporal check
+        "created_at": (False, False),         # when the intervention was proposed/recorded
+        # outcome_available_at: when the execution results became known.
+        # Distinct from created_at (proposal time) — an experiment proposed
+        # before a decision may complete afterward. Decision-time replay uses
+        # this to determine whether results were genuinely available.
+        # When absent AND execution_status == "executed", replay falls back
+        # to created_at (the common case where proposal and completion are
+        # recorded in one act).
+        "outcome_available_at": (False, False),
     },
     "observation": {
         "id": (True, False),

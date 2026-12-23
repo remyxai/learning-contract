@@ -107,6 +107,17 @@ class Contract:
             for rid, rec in self._load(rtype).items():
                 problems += [f"{rtype}/{rid}: {v}" for v in validate_record(rec)]
                 problems += self._check_refs(rtype, rec)
+        # Claim-version validation for KnowledgeApplication
+        if rtype == "knowledge_application":
+            claim_id = rec.get("knowledge_claim_id")
+            claim_ver = rec.get("knowledge_claim_version")
+            if claim_id and claim_ver:
+                claim = self.get("knowledge_claim", claim_id)
+                if claim and str(claim.get("version")) != str(claim_ver):
+                    problems.append(
+                        f"{rtype}/{rec['id']}: knowledge_claim_version "
+                        f"{claim_ver!r} does not match claim {claim_id}'s "
+                        f"version {claim.get('version')!r}")
         return problems
 
     # Explicit reference specification per record type and field.
@@ -178,6 +189,17 @@ class Contract:
         if sb and not _is_unknown(sb) and (rtype, "superseded_by") not in self.REFERENCE_SPEC:
             if self.get(rtype, sb) is None:
                 problems.append(f"{rtype}/{rec['id']}: dangling superseded_by -> {rtype}/{sb}")
+        # Claim-version validation for KnowledgeApplication
+        if rtype == "knowledge_application":
+            claim_id = rec.get("knowledge_claim_id")
+            claim_ver = rec.get("knowledge_claim_version")
+            if claim_id and claim_ver:
+                claim = self.get("knowledge_claim", claim_id)
+                if claim and str(claim.get("version")) != str(claim_ver):
+                    problems.append(
+                        f"{rtype}/{rec['id']}: knowledge_claim_version "
+                        f"{claim_ver!r} does not match claim {claim_id}'s "
+                        f"version {claim.get('version')!r}")
         return problems
 
     def _check_committed_design(self, rec: dict, design_id: str) -> list:
@@ -251,10 +273,12 @@ class Contract:
             else:
                 iv_at_decision = dict(iv)
                 # Determine whether the intervention's outcome was genuinely
-                # known at decision time (its created_at precedes the decision
-                # AND its execution_status is already "executed")
-                iv_time = iv.get("created_at", "")
-                outcome_known = (iv_time and iv_time <= dp_time
+                # known at decision time. Use outcome_available_at when present
+                # (the explicit availability timestamp); fall back to created_at
+                # only when the intervention was both proposed and completed in
+                # a single recorded act (the common case).
+                outcome_time = iv.get("outcome_available_at") or iv.get("created_at", "")
+                outcome_known = (outcome_time and outcome_time <= dp_time
                                  and iv.get("execution_status") == "executed")
                 if not outcome_known:
                     for field in ("actual_result", "actual_cost",

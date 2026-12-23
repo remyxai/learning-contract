@@ -90,6 +90,28 @@ class TestBundleTemporalReplay:
         assert "obs_dist" in evidence_ids
 
 
+class TestBundleSchemaConsistency:
+    """The portable fixture must pass BOTH the published JSON schemas
+    AND the reference implementation — exposing discrepancies between them."""
+
+    def test_all_records_pass_jsonschema(self, bundle):
+        import jsonschema
+        for rtype, recs in bundle["records"].items():
+            schema = json.loads((FIXTURE.parent / f"{rtype}.json").read_text())
+            for rec in recs:
+                jsonschema.validate(rec, schema)
+
+    def test_all_records_pass_validate_record(self, bundle):
+        for rtype, recs in bundle["records"].items():
+            for rec in recs:
+                v = validate_record(rec)
+                assert v == [], f"{rtype}/{rec['id']}: {v}"
+
+    def test_loaded_bundle_passes_contract_validate(self, loaded_store):
+        problems = loaded_store.validate()
+        assert problems == [], problems
+
+
 class TestBundleKnowledgeLifecycle:
     def test_supersession_chain(self, loaded_store):
         """kc2 supersedes kc1; both exist."""

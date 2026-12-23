@@ -29,36 +29,7 @@
     },
     "ref": {},
     "description": {},
-    "produced_by": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
+    "produced_by": {},
     "registered_by": {},
     "registered_at": {
       "type": "string",

@@ -18,36 +18,7 @@
     "empirical_result": {},
     "epistemic_status": {},
     "engineering_disposition": {},
-    "downstream_outcome": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
+    "downstream_outcome": {},
     "basis": {},
     "supersedes": {}
   },

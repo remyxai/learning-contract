@@ -18,66 +18,8 @@
     "name": {},
     "intended_purpose": {},
     "hypotheses_addressed": {},
-    "predicted_outcome": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "expected_cost": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
+    "predicted_outcome": {},
+    "expected_cost": {},
     "fidelity": {
       "type": "integer",
       "minimum": 0,
@@ -101,97 +43,14 @@
       ]
     },
     "governing_design": {},
-    "decision_point_id": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "actual_result": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "actual_cost": {
-      "anyOf": [
-        {
-          "not": {
-            "required": [
-              "status"
-            ]
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "not_exposed",
-                "not_applicable",
-                "not_yet",
-                "estimated"
-              ]
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
+    "decision_point_id": {},
+    "actual_result": {},
+    "actual_cost": {},
     "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
+    },
+    "outcome_available_at": {
       "type": "string",
       "pattern": "^\\d{4}-"
     }
