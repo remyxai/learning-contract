@@ -32,6 +32,26 @@
         "execution_provenance": "directly_observed",
         "governing_design": "design1",
         "created_at": "2026-01-01T00:02:00Z"
+      },
+      {
+        "record_type": "intervention",
+        "id": "int2",
+        "investigation_id": "inv1",
+        "name": "multi-seed sweep",
+        "intended_purpose": "distribution-level measurement",
+        "fidelity": 1,
+        "execution_status": "executed",
+        "actual_result": {
+          "mean_coverage": 0.854,
+          "sd": 0.026,
+          "n_seeds": 21
+        },
+        "actual_cost": {
+          "wall_seconds": 340
+        },
+        "execution_provenance": "directly_observed",
+        "governing_design": "design1",
+        "created_at": "2026-01-01T00:04:00Z"
       }
     ],
     "observation": [
@@ -46,20 +66,24 @@
         "instrument": "pytest",
         "provenance": "directly_observed",
         "established_scope": "single seed (42), 150 sequential points",
-        "created_at": "2026-01-01T00:03:00Z"
+        "created_at": "2026-01-01T00:02:30Z"
       },
       {
         "record_type": "observation",
         "id": "obs_dist",
         "investigation_id": "inv1",
-        "intervention_id": "int1",
+        "intervention_id": "int2",
         "measured_property": "sequential_coverage_distribution",
-        "value": 0.854,
+        "value": {
+          "mean": 0.854,
+          "sd": 0.026,
+          "n": 21
+        },
         "conditions": "21 seeds (0-19 + 42), n_test=150 each",
         "instrument": "pytest",
         "provenance": "directly_observed",
         "established_scope": "21 seeds, 150 points each",
-        "created_at": "2026-01-01T00:03:30Z"
+        "created_at": "2026-01-01T00:04:30Z"
       }
     ],
     "decision_point": [
@@ -68,21 +92,43 @@
         "id": "dp1",
         "investigation_id": "inv1",
         "sequence": 1,
-        "objective": "Is the coverage deficit a defect or expected?",
+        "objective": "Is the single-seed coverage deficit indicative?",
         "evidence_known": [
           "obs1"
         ],
         "uncertainty_summary": "Single-seed measurement; distribution unknown",
         "eligible_actions": [
-          "int1"
+          "int1",
+          "int2"
+        ],
+        "selected_action": "int2",
+        "selection_rationale": "Need multi-seed to determine if systematic",
+        "selection_policy": "manual",
+        "selection_policy_version": "1",
+        "created_at": "2026-01-01T00:03:00Z"
+      },
+      {
+        "record_type": "decision_point",
+        "id": "dp2",
+        "investigation_id": "inv1",
+        "sequence": 2,
+        "objective": "Is the deficit a defect or expected?",
+        "evidence_known": [
+          "obs1",
+          "obs_dist"
+        ],
+        "uncertainty_summary": "Systematic deficit confirmed; normative question",
+        "eligible_actions": [
+          "int1",
+          "int2"
         ],
         "selected_action": {
           "status": "unknown"
         },
-        "selection_rationale": "Initial assessment",
+        "selection_rationale": "Requires acceptance criterion",
         "selection_policy": "manual",
         "selection_policy_version": "1",
-        "created_at": "2026-01-01T00:02:30Z"
+        "created_at": "2026-01-01T00:05:00Z"
       }
     ],
     "knowledge_claim": [
@@ -90,12 +136,12 @@
         "record_type": "knowledge_claim",
         "id": "kc1",
         "version": "1",
-        "statement": "SPCI coverage is 87.3% on seed 42",
+        "statement": "SPCI coverage is 87.3% on seed 42 (single seed)",
         "knowledge_type": "scoped_finding",
         "category": "empirical",
         "authority_class": "encoded_behavior",
         "established_scope": "single seed, 150 points",
-        "claim_scope": "SPCI coverage under this estimator configuration",
+        "claim_scope": "SPCI coverage at seed 42 under this configuration",
         "source_evidence_refs": [
           "obs1"
         ],
@@ -108,7 +154,7 @@
         "record_type": "knowledge_claim",
         "id": "kc2",
         "version": "2",
-        "statement": "SPCI mean coverage is 85.4% across 21 seeds",
+        "statement": "SPCI mean coverage is 85.4% across 21 seeds (systematic)",
         "knowledge_type": "scoped_finding",
         "category": "empirical",
         "authority_class": "encoded_behavior",
@@ -128,7 +174,7 @@
         "record_type": "knowledge_claim",
         "id": "kc_norm",
         "version": "1",
-        "statement": "SPCI PR is ready when deficit is within atol=0.05",
+        "statement": "SPCI PR is ready when deficit is within atol=0.05 and comparative claim holds",
         "knowledge_type": "applicability_condition",
         "category": "normative",
         "authority_class": "encoded_behavior",
@@ -142,20 +188,77 @@
         "adjudication_status": "unadjudicated"
       }
     ],
-    "knowledge_application": [],
-    "outcome": [],
-    "adjudication": [],
-    "evidence_validity": []
+    "knowledge_application": [
+      {
+        "record_type": "knowledge_application",
+        "id": "ka1",
+        "knowledge_claim_id": "kc_norm",
+        "knowledge_claim_version": "1",
+        "target_decision_id": "dp2",
+        "applicability_assessment": "applicable",
+        "applicability_rationale": "Same head, same test suite, tolerance unchanged",
+        "action_influenced": "Applied the encoded tolerance criterion to the coverage decision",
+        "revalidation_required": "if the test tolerance changes or the branch advances",
+        "observed_result": {
+          "status": "not_yet"
+        },
+        "adjudicated_applicability": {
+          "status": "not_yet"
+        }
+      }
+    ],
+    "outcome": [
+      {
+        "record_type": "outcome",
+        "id": "out1",
+        "investigation_id": "inv1",
+        "empirical_result": "SPCI mean coverage 85.4% across 21 seeds (deficit ~4.6pp)",
+        "epistemic_status": "established_within_conditions",
+        "engineering_disposition": "document \u2014 deficit within test tolerance, comparative claim holds",
+        "downstream_outcome": {
+          "status": "not_yet"
+        },
+        "basis": "measured"
+      }
+    ],
+    "adjudication": [
+      {
+        "record_type": "adjudication",
+        "id": "adj1",
+        "subject_type": "knowledge_claim",
+        "subject_id": "kc2",
+        "criteria": "Does the multi-seed evidence establish systematic undercoverage?",
+        "reviewer": "agent:kimi-k2.5",
+        "independence": "independent",
+        "verdict": "The deficit is systematic (85% of seeds below 0.88)",
+        "supporting_evidence_refs": [
+          "obs_dist"
+        ],
+        "created_at": "2026-01-01T00:06:00Z"
+      }
+    ],
+    "evidence_validity": [
+      {
+        "record_type": "evidence_validity",
+        "id": "ev1",
+        "evidence_ref": "obs1",
+        "applicable_versions": "head 9571aa9",
+        "applicable_environments": "estimator random_state=0, spci_min_samples_leaf=10",
+        "conditions": "Measurement valid for this estimator configuration only",
+        "known_since": "2026-01-01T00:02:30Z",
+        "invalidation_reason": "would need re-measurement if min_samples_leaf changes"
+      }
+    ]
   },
   "record_counts": {
     "evidence": 1,
-    "intervention": 1,
+    "intervention": 2,
     "observation": 2,
-    "decision_point": 1,
+    "decision_point": 2,
     "knowledge_claim": 3,
-    "knowledge_application": 0,
-    "outcome": 0,
-    "adjudication": 0,
-    "evidence_validity": 0
+    "knowledge_application": 1,
+    "outcome": 1,
+    "adjudication": 1,
+    "evidence_validity": 1
   }
 }

@@ -19,7 +19,7 @@ jobs:
       - name: Install
         run: pip install -e ".[test]"
       - name: Run tests
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q --tb=short
       - name: Validate schemas
         run: python -c "from learning_contract.schema import SCHEMAS, RECORD_TYPES; assert len(SCHEMAS) == 9; assert len(RECORD_TYPES) == 9; print('9 record types validated')"
       - name: Validate bundle fixture

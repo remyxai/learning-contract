@@ -176,6 +176,39 @@ class TestTemporalReplay:
                 assert action["actual_cost"] == {"status": "not_yet"}
                 assert action["execution_status"] == {"status": "not_yet"}
 
+    def test_already_executed_results_preserved(self, store):
+        """An intervention that COMPLETED BEFORE the decision should have
+        its results preserved — they were genuinely known."""
+        store.add("intervention", id="int_prior", investigation_id="inv1",
+                  name="prior experiment", intended_purpose="baseline",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"coverage": 0.87},
+                  actual_cost={"wall_seconds": 16},
+                  execution_provenance="directly_observed",
+                  created_at=_ts(1))
+        store.add("observation", id="obs_prior", investigation_id="inv1",
+                  intervention_id="int_prior",
+                  measured_property="coverage", value=0.87,
+                  conditions="seed 42", instrument="pytest",
+                  provenance="directly_observed",
+                  created_at=_ts(1), discriminates="")
+        store.add("decision_point", id="dp_after", investigation_id="inv1",
+                  sequence=1, objective="decide based on prior results",
+                  evidence_known=["obs_prior"],
+                  uncertainty_summary="is the deficit a defect?",
+                  eligible_actions=["int_prior"],
+                  selected_action={"status": "unknown"},
+                  selection_rationale="assessing",
+                  selection_policy="manual", selection_policy_version="1",
+                  created_at=_ts(3))
+        proj = store.decision_time_projection("dp_after")
+        for action in proj["eligible_actions"]:
+            if action.get("id") == "int_prior":
+                # results PRESERVED — the intervention completed before the decision
+                assert action["actual_result"] == {"coverage": 0.87}
+                assert action["actual_cost"] == {"wall_seconds": 16}
+                assert action["execution_status"] == "executed"
+
     def test_future_evidence_excluded(self, store):
         store.add("intervention", id="int1", investigation_id="inv1",
                   name="probe", intended_purpose="baseline",

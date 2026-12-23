@@ -211,11 +211,20 @@ class Contract:
         return self.get("evidence", rid)
 
     def decision_time_projection(self, decision_point_id: str) -> dict:
-        """Temporal replay: everything the deciding agent could see at that DP.
+        """Temporal replay: reconstruct what was available at a DecisionPoint.
 
-        Only observations with created_at <= the DP's created_at, filtered
-        further by the DP's own evidence_known list (which is authoritative —
-        an observation may exist but not yet have been consulted).
+        Faithful historical reconstruction, not indiscriminate masking:
+        - Evidence listed in evidence_known is included only if its timestamp
+          precedes the decision (future evidence = temporal violation).
+        - Eligible interventions are returned as they existed at decision time:
+          if the intervention's created_at precedes the decision AND it was
+          already executed (execution results predate the decision), those
+          results are PRESERVED — they were genuinely known. Otherwise,
+          actual_result, actual_cost and execution_status are replaced with
+          {"status": "not_yet"} markers.
+        - Other intervention fields (name, purpose, fidelity) are always
+          included — they describe the candidate, not its outcome.
+
         Deterministic and pure: identical inputs produce identical output.
         """
         dp = self.get("decision_point", decision_point_id)
@@ -228,7 +237,8 @@ class Contract:
             if rec is None:
                 evidence.append({"id": oid, "error": "dangling evidence reference"})
                 continue
-            if rec.get("created_at", rec.get("registered_at", "")) > dp_time:
+            rec_time = rec.get("created_at", rec.get("registered_at", ""))
+            if rec_time and rec_time > dp_time:
                 evidence.append({"id": oid,
                                 "error": "TEMPORAL VIOLATION: evidence post-dates decision"})
                 continue
@@ -239,15 +249,19 @@ class Contract:
             if iv is None:
                 eligible.append({"id": iid, "error": "dangling intervention reference"})
             else:
-                # Strip post-decision state: return the intervention as it
-                # existed at decision time — no actual_result, no actual_cost,
-                # no execution_status acquired after the decision was made.
                 iv_at_decision = dict(iv)
-                for post_decision_field in ("actual_result", "actual_cost",
-                                            "execution_status"):
-                    val = iv_at_decision.get(post_decision_field)
-                    if val is not None and not _is_unknown(val):
-                        iv_at_decision[post_decision_field] = {"status": "not_yet"}
+                # Determine whether the intervention's outcome was genuinely
+                # known at decision time (its created_at precedes the decision
+                # AND its execution_status is already "executed")
+                iv_time = iv.get("created_at", "")
+                outcome_known = (iv_time and iv_time <= dp_time
+                                 and iv.get("execution_status") == "executed")
+                if not outcome_known:
+                    for field in ("actual_result", "actual_cost",
+                                  "execution_status"):
+                        val = iv_at_decision.get(field)
+                        if val is not None and not _is_unknown(val):
+                            iv_at_decision[field] = {"status": "not_yet"}
                 eligible.append(iv_at_decision)
         return {
             "decision_point_id": decision_point_id,
