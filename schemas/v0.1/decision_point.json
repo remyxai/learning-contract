@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/decision_point.json",
+  "title": "Decision Point",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "const": "decision_point"
+    },
+    "id": {
+      "description": "Required"
+    },
+    "investigation_id": {
+      "description": "Required"
+    },
+    "sequence": {
+      "description": "Required"
+    },
+    "objective": {
+      "description": "Required"
+    },
+    "evidence_known": {
+      "description": "Required"
+    },
+    "uncertainty_summary": {
+      "description": "Required"
+    },
+    "eligible_actions": {
+      "description": "Required"
+    },
+    "selected_action": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "selection_rationale": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "selection_policy": {
+      "description": "Required"
+    },
+    "selection_policy_version": {
+      "description": "Required"
+    },
+    "selection_probability": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "expected_information_gain": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "retrieval_events": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "created_at": {
+      "description": "Required"
+    }
+  },
+  "required": [
+    "record_type",
+    "id",
+    "investigation_id",
+    "sequence",
+    "objective",
+    "evidence_known",
+    "uncertainty_summary",
+    "eligible_actions",
+    "selected_action",
+    "selection_rationale",
+    "selection_policy",
+    "selection_policy_version",
+    "created_at"
+  ],
+  "additionalProperties": true
+}

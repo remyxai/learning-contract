@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/evidence_validity.json",
+  "title": "Evidence Validity",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "const": "evidence_validity"
+    },
+    "id": {
+      "description": "Required"
+    },
+    "evidence_ref": {
+      "description": "Required"
+    },
+    "applicable_versions": {
+      "description": "Required"
+    },
+    "applicable_environments": {
+      "description": "Required"
+    },
+    "conditions": {
+      "description": "Required"
+    },
+    "known_since": {
+      "description": "Required"
+    },
+    "superseded_by": {
+      "description": "Optional"
+    },
+    "invalidation_reason": {
+      "description": "Optional"
+    }
+  },
+  "required": [
+    "record_type",
+    "id",
+    "evidence_ref",
+    "applicable_versions",
+    "applicable_environments",
+    "conditions",
+    "known_since"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/evidence.json",
+  "title": "Evidence",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "const": "evidence"
+    },
+    "id": {
+      "description": "Required"
+    },
+    "investigation_id": {
+      "description": "Required"
+    },
+    "kind": {
+      "enum": [
+        "source_document",
+        "receipt",
+        "dataset",
+        "repo_state",
+        "external_tool_output",
+        "ledger_record",
+        "design_document"
+      ]
+    },
+    "ref": {
+      "description": "Required"
+    },
+    "description": {
+      "description": "Required"
+    },
+    "produced_by": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "registered_by": {
+      "description": "Required"
+    },
+    "registered_at": {
+      "description": "Required"
+    },
+    "event": {
+      "enum": [
+        "discovered",
+        "committed"
+      ]
+    },
+    "superseded_by": {
+      "description": "Optional"
+    }
+  },
+  "required": [
+    "record_type",
+    "id",
+    "investigation_id",
+    "kind",
+    "ref",
+    "description",
+    "registered_by",
+    "registered_at"
+  ],
+  "additionalProperties": true
+}
