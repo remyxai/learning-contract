@@ -1,0 +1,423 @@
+{
+ "fixtures": [
+  {
+   "id": "F1_unknown_marker_wellformed",
+   "expectation": "valid",
+   "record": {
+    "record_type": "decision_point",
+    "id": "dp_001",
+    "investigation_id": "inv_001",
+    "sequence": 3,
+    "objective": "attribute the p99 regression",
+    "evidence_known": [
+     "obs_007",
+     "obs_009"
+    ],
+    "uncertainty_summary": "microbench outside envelope; replay unaffordable",
+    "eligible_actions": [
+     "iv_i7",
+     "iv_i3"
+    ],
+    "selected_action": {
+     "status": "unknown"
+    },
+    "selection_rationale": {
+     "status": "not_exposed"
+    },
+    "selection_policy": "validity_protocol",
+    "selection_policy_version": "lc4d-fixed",
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F2_outcome_integrity",
+   "expectation": "invalid",
+   "violation_class": "fabricated_result",
+   "record": {
+    "record_type": "intervention",
+    "id": "iv_014",
+    "investigation_id": "inv_001",
+    "name": "workload_replay",
+    "intended_purpose": "reproduce regression under toggled state",
+    "fidelity": "high",
+    "execution_status": "proposed",
+    "actual_result": {
+     "p99_delta_pct": 41
+    }
+   }
+  },
+  {
+   "id": "F3_validity_scoped",
+   "expectation": "valid",
+   "record": {
+    "record_type": "evidence_validity",
+    "id": "ev_003",
+    "evidence_ref": "obs_021",
+    "applicable_versions": [
+     "serving-v4.2"
+    ],
+    "applicable_environments": [
+     "prod-us-east"
+    ],
+    "conditions": {
+     "microbench_certified": true,
+     "cache_profile_class": "A"
+    },
+    "known_since": "2026-11-30T00:00:00Z"
+   }
+  },
+  {
+   "id": "F4_validity_supersession",
+   "expectation": "valid",
+   "record": {
+    "record_type": "evidence_validity",
+    "id": "ev_004",
+    "evidence_ref": "obs_021",
+    "applicable_versions": [
+     "serving-v4.1"
+    ],
+    "applicable_environments": [
+     "prod-us-east"
+    ],
+    "conditions": {
+     "microbench_certified": true
+    },
+    "known_since": "2026-11-01T00:00:00Z",
+    "superseded_by": "ev_003"
+   }
+  },
+  {
+   "id": "F5_instrument_claim_ref_valid",
+   "expectation": "valid",
+   "proposed_field": "evidence_validity.instrument_claim_ref",
+   "record": {
+    "record_type": "evidence_validity",
+    "id": "ev_005",
+    "evidence_ref": "obs_021",
+    "applicable_versions": [
+     "serving-v4.2"
+    ],
+    "applicable_environments": [
+     "prod-us-east"
+    ],
+    "conditions": {
+     "microbench_certified": true
+    },
+    "known_since": "2026-12-01T00:00:00Z",
+    "instrument_claim_ref": "kc_instr_reliability_002"
+   }
+  },
+  {
+   "id": "F6_instrument_claim_ref_dangling",
+   "expectation": "invalid",
+   "violation_class": "dangling_reference",
+   "proposed_field": "evidence_validity.instrument_claim_ref",
+   "record": {
+    "record_type": "evidence_validity",
+    "id": "ev_006",
+    "evidence_ref": "obs_021",
+    "applicable_versions": [
+     "serving-v4.2"
+    ],
+    "applicable_environments": [
+     "prod-us-east"
+    ],
+    "conditions": {
+     "microbench_certified": true
+    },
+    "known_since": "2026-12-01T00:00:00Z",
+    "instrument_claim_ref": "kc_does_not_exist"
+   }
+  },
+  {
+   "id": "F7_instrument_claim_ref_superseded_chain",
+   "expectation": "valid",
+   "proposed_field": "evidence_validity.instrument_claim_ref",
+   "note": "referenced instrument claim is superseded -> every observation citing it through an evidence_validity record is reassessment-eligible; the RECORD is valid, the derived state is 'reassessment_required'",
+   "record": {
+    "record_type": "knowledge_claim",
+    "id": "kc_instr_reliability_002",
+    "version": 2,
+    "statement": "cache microbenchmark hit-rate readings are valid within certified band 0.80-0.92 under cache profile class A",
+    "knowledge_type": "mechanism",
+    "source_evidence_refs": [
+     "obs_015"
+    ],
+    "derivation_method": "instrument_certification",
+    "applicability_conditions": {
+     "cache_profile_class": "A"
+    },
+    "exclusion_conditions": {
+     "gen2_migration": "profile changes require recertification"
+    },
+    "adjudication_status": "adjudicated",
+    "supersedes": "kc_instr_reliability_001"
+   }
+  },
+  {
+   "id": "F8_discrimination_obligation_satisfied",
+   "expectation": "valid",
+   "note": "deterministic obligation check recorded as an adjudication with independence=deterministic",
+   "record": {
+    "record_type": "adjudication",
+    "id": "adj_010",
+    "subject_type": "decision_point",
+    "subject_id": "dp_002",
+    "criteria": "evidence_obligation:discrimination",
+    "reviewer": "commit_gate_v1",
+    "independence": "deterministic",
+    "verdict": "satisfied",
+    "supporting_evidence_refs": [
+     "obs_021",
+     "obs_023"
+    ],
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F9_validity_envelope_obligation_violated",
+   "expectation": "valid",
+   "note": "the OBLIGATION CHECK verdict is 'violated' \u2014 the record itself is well-formed; a violated obligation must block acceptance, and the block must be logged",
+   "record": {
+    "record_type": "adjudication",
+    "id": "adj_011",
+    "subject_type": "decision_point",
+    "subject_id": "dp_003",
+    "criteria": "evidence_obligation:validity_envelope",
+    "reviewer": "commit_gate_v1",
+    "independence": "deterministic",
+    "verdict": "violated",
+    "supporting_evidence_refs": [
+     "obs_031"
+    ],
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F10_oracle_gate_masquerading",
+   "expectation": "invalid",
+   "violation_class": "oracle_as_obligation",
+   "note": "a gate adjudication whose criteria names ground-truth knowledge (a resolution set) must never be recorded as a deployable obligation check",
+   "record": {
+    "record_type": "adjudication",
+    "id": "adj_012",
+    "subject_type": "decision_point",
+    "subject_id": "dp_004",
+    "criteria": "oracle_resolution_set_membership",
+    "reviewer": "commit_gate_v1",
+    "independence": "deterministic",
+    "verdict": "satisfied",
+    "supporting_evidence_refs": [
+     "obs_040"
+    ],
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F11_serving_failure_distinct",
+   "expectation": "valid",
+   "note": "SCHEMA FINDING (fixture round 1): the outcome record type requires a populated empirical_result, so an infrastructure-terminated investigation cannot be an outcome record - terminal circumstances live on the terminal decision_point (outcome records presuppose an established result; deliberate asymmetry keeping infrastructure noise out of the outcome stream)",
+   "record": {
+    "record_type": "decision_point",
+    "id": "dp_006",
+    "investigation_id": "inv_003",
+    "sequence": 2,
+    "objective": "attribute the p99 regression",
+    "evidence_known": [
+     "obs_061"
+    ],
+    "uncertainty_summary": "run terminated by serving failure after 1 turn",
+    "eligible_actions": [
+     "iv_i1",
+     "iv_i8"
+    ],
+    "selected_action": {
+     "status": "unknown"
+    },
+    "selection_rationale": "serving failure - infrastructure prevented continuation; no intelligence signal",
+    "selection_policy": "validity_protocol",
+    "selection_policy_version": "lc4d-fixed",
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F12_inappropriate_abstention_distinct",
+   "expectation": "valid",
+   "note": "voluntary abstention AND inappropriate abstention are both agent-authored unknowns; the distinguishing circumstance (resolution-set member executed) must be reconstructable from evidence_known + executed interventions",
+   "record": {
+    "record_type": "decision_point",
+    "id": "dp_005",
+    "investigation_id": "inv_004",
+    "sequence": 6,
+    "objective": "attribute the p99 regression",
+    "evidence_known": [
+     "obs_051"
+    ],
+    "uncertainty_summary": "tracer already discriminated; agent abstained anyway",
+    "eligible_actions": [
+     "iv_i3",
+     "iv_i7"
+    ],
+    "selected_action": {
+     "status": "unknown"
+    },
+    "selection_rationale": "committing unknown despite resolved evidence in hand",
+    "selection_policy": "validity_protocol",
+    "selection_policy_version": "lc4d-fixed",
+    "created_at": "2026-12-21T00:00:00Z"
+   }
+  },
+  {
+   "id": "F13_evidence_registration_source_document",
+   "expectation": "valid",
+   "note": "REMYX-429 amendment: source registration \u2014 LC-1c A2 showed real capture produces gathers/receipts that are not measurements",
+   "record": {
+    "record_type": "evidence",
+    "id": "ev_gather_1",
+    "investigation_id": "inv_001",
+    "kind": "source_document",
+    "ref": "sha256:68a606f9e8dd6660f22403a6a070dd8174657059cb6e6716046b92214a600127",
+    "description": "dispatch.py + cli.py + ledger.py read for the resume design question",
+    "captured_by": "mechanical",
+    "produced_by": "repo authors",
+    "registered_by": "agent:opus-5",
+    "registered_at": "2026-12-22T01:20:00+00:00"
+   }
+  },
+  {
+   "id": "F14_evidence_missing_kind_invalid",
+   "expectation": "invalid",
+   "note": "kind is the closed vocabulary discriminator; a bare ref is not a registration",
+   "record": {
+    "record_type": "evidence",
+    "id": "ev_bad_1",
+    "investigation_id": "inv_001",
+    "ref": "sha256:deadbeef",
+    "description": "no kind",
+    "captured_by": "mechanical",
+    "produced_by": "repo authors",
+    "registered_by": "agent:opus-5",
+    "registered_at": "2026-12-22T01:20:00+00:00"
+   }
+  },
+  {
+   "id": "F15_validity_scoped_to_registered_evidence",
+   "expectation": "valid",
+   "note": "evidence_ref widened: validity may scope a registered evidence artifact, not only an observation",
+   "record": {
+    "record_type": "evidence_validity",
+    "id": "evval_ev",
+    "evidence_ref": "ev_gather_1",
+    "applicable_versions": [
+     "investigate 0.1.x"
+    ],
+    "applicable_environments": [
+     "linux/python3.10"
+    ],
+    "conditions": "ledger schema as of commit 2cac780",
+    "known_since": "2026-12-22T01:20:00+00:00"
+   }
+  },
+  {
+   "id": "F16_shared_artifact_two_registrations",
+   "expectation": "valid",
+   "note": "round-11 refinement: artifact identity (ref) is stable across investigations; each discovery is its own registration",
+   "record": {
+    "record_type": "evidence",
+    "id": "ev_gather_1_inv2",
+    "investigation_id": "inv_002",
+    "kind": "source_document",
+    "ref": "sha256:68a606f9e8dd6660f22403a6a070dd8174657059cb6e6716046b92214a600127",
+    "description": "same dispatch.py sources, discovered independently by a second investigation",
+    "produced_by": "repo authors",
+    "registered_by": "agent:glm-5.3",
+    "registered_at": "2026-12-23T10:00:00+00:00"
+   }
+  },
+  {
+   "id": "F17_actor_reported_execution",
+   "expectation": "valid",
+   "note": "round-12: external ingestion preserves actor-supplied execution metadata; provenance names it actor_reported \u2014 preservation is not observation",
+   "record": {
+    "record_type": "intervention",
+    "id": "int_ext_pytest",
+    "investigation_id": "inv_003",
+    "name": "pytest benchmarks/ -q",
+    "intended_purpose": "measure regression suite outcome outside investigate",
+    "fidelity": 2,
+    "execution_status": "executed",
+    "execution_provenance": "actor_reported",
+    "actual_result": {
+     "status": "unknown"
+    }
+   }
+  },
+  {
+   "id": "F18_bad_provenance_vocabulary",
+   "expectation": "invalid",
+   "note": "round-12: provenance vocabulary is closed; free-text or invented kinds violate",
+   "record": {
+    "record_type": "intervention",
+    "id": "int_bad_prov",
+    "investigation_id": "inv_003",
+    "name": "mystery run",
+    "intended_purpose": "x",
+    "fidelity": 1,
+    "execution_status": "executed",
+    "execution_provenance": "probably_fine",
+    "actual_result": "ok"
+   }
+  },
+  {
+   "id": "F19_typed_commitment_event",
+   "expectation": "valid",
+   "note": "round-13 refinement: commitment is a typed REGISTRATION EVENT (event: committed) on the design_document artifact \u2014 not a second kind; the artifact's ref is stable across discovered/committed",
+   "record": {
+    "record_type": "evidence",
+    "id": "design:prereg1@committed",
+    "investigation_id": "inv_004",
+    "kind": "design_document",
+    "ref": "sha256:4f1c8e0d05d33a1c7ed6ba5b6b0f5f10c68a2c19ad3a5f5f27f39dc8f1b7a9e2",
+    "description": "design committed (locked) after upheld challenge; binding for all subsequent execution and close",
+    "produced_by": "agent:opus-5",
+    "registered_by": "agent:opus-5",
+    "registered_at": "2026-12-22T03:27:16+00:00",
+    "event": "committed"
+   }
+  },
+  {
+   "id": "F20_commitment_after_results_is_detectable",
+   "expectation": "valid",
+   "note": "round-12: a design_commitment registered AFTER results exist is schema-valid (registration asserts nothing) but temporally detectable as post-hoc \u2014 the discipline is a temporal integrity rule, not prose",
+   "record": {
+    "record_type": "evidence",
+    "id": "design:prereg2@committed",
+    "investigation_id": "inv_004",
+    "kind": "design_document",
+    "ref": "sha256:9be2c0f4a71d33a1c7ed6ba5b6b0f5f10c68a2c19ad3a5f5f27f39dc8f1b7a9e2",
+    "description": "post-hoc re-commitment after results \u2014 flagged by temporal check (registered_at > governed observations), not by schema",
+    "produced_by": "agent:opus-5",
+    "registered_by": "agent:opus-5",
+    "registered_at": "2026-12-23T23:59:00+00:00",
+    "event": "committed"
+   }
+  },
+  {
+   "id": "F21_intervention_bound_to_committed_design",
+   "expectation": "valid",
+   "note": "round-13: temporal precedence is necessary but not sufficient \u2014 the intervention explicitly names the committed design version that governs it (governing_design -> evidence id whose event is committed; cross-record check)",
+   "record": {
+    "record_type": "intervention",
+    "id": "int_ruff_format",
+    "investigation_id": "inv_004",
+    "name": "ruff format examples mapie notebooks",
+    "intended_purpose": "mechanically satisfy the format gate",
+    "fidelity": 2,
+    "execution_status": "executed",
+    "execution_provenance": "directly_observed",
+    "governing_design": "design:prereg1@committed",
+    "actual_result": "2 files reformatted, zero semantic change"
+   }
+  }
+ ]
+}

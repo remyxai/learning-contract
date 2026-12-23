@@ -1,0 +1,5 @@
+src/learning_contract/__pycache__/
+src/learning_contract.egg-info/
+__pycache__/
+.pytest_cache/
+tests/__pycache__/
