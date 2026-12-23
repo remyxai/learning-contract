@@ -3,3 +3,5 @@ src/learning_contract.egg-info/
 __pycache__/
 .pytest_cache/
 tests/__pycache__/
+.pytest_cache/
+src/learning_contract.egg-info/
