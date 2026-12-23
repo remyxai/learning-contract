@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Learning contract v2 — the eight P0 record types.
+"""Learning contract v0.1-alpha — nine record types.
 
 Model-independent, relational, stdlib-only. Every record is a dict with:
   - a stable `id`
@@ -32,6 +32,7 @@ RECORD_TYPES = (
     "outcome",
     "adjudication",
     "evidence_validity",
+    "evidence",
 )
 
 # Explicit unknown-value marker. Stored as {"status": <reason>} in records.
@@ -264,10 +265,19 @@ def validate_record(record: dict) -> list:
             violations.append(
                 f"execution_provenance: {prov!r} not in "
                 f"{EXECUTION_PROVENANCE}")
+    if rtype == "evidence":
         event = record.get("event")
         if event is not None and event not in REGISTRATION_EVENTS:
             violations.append(
                 f"event: {event!r} not in {REGISTRATION_EVENTS}")
+        kind = record.get("kind")
+        if kind is not None:
+            EVIDENCE_KINDS = ("source_document", "receipt", "dataset",
+                              "repo_state", "external_tool_output",
+                              "ledger_record", "design_document")
+            if kind not in EVIDENCE_KINDS:
+                violations.append(
+                    f"kind: {kind!r} not in {EVIDENCE_KINDS}")
     for field, (required, may_be_unknown) in SCHEMAS[rtype].items():
         value = record.get(field)
         if isinstance(value, dict) and "status" in value:

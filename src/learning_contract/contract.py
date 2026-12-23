@@ -129,6 +129,9 @@ class Contract:
             for vid, ttype in targets:
                 if ttype and self.get(ttype, vid) is None:
                     problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {ttype}/{vid}")
+                elif ttype is None and vid and self._resolve_ref(vid) is None:
+                    # dynamic resolution: check observation + evidence
+                    problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid} (not in observations or evidence)")
         return problems
 
     @staticmethod
@@ -139,19 +142,27 @@ class Contract:
             "target_decision_id": "decision_point",
             "intervention_id": "intervention",
             "knowledge_claim_id": "knowledge_claim",
-            "evidence_ref": "observation",
-            "superseded_by": "observation",
+            "evidence_ref": None,  # may be observation OR evidence — resolved dynamically
+            "superseded_by": None,  # type-dependent
             "supersedes": "knowledge_claim",
+            "governing_design": "evidence",  # must resolve to a committed design_document
         }
         if field in ("evidence_known",):
-            return "observation"
+            return None  # may be observation or evidence ids
         if field == "eligible_actions":
             return "intervention"
         if field == "selected_action":
             return "intervention"
         if field in ("source_evidence_refs", "supporting_evidence_refs"):
-            return "observation"
+            return None  # may be observation or evidence ids
         return mapping.get(field)
+
+    def _resolve_ref(self, rid: str) -> Optional[dict]:
+        """Resolve a reference that may point to an observation OR evidence record."""
+        obs = self.get("observation", rid)
+        if obs is not None:
+            return obs
+        return self.get("evidence", rid)
 
     def decision_time_projection(self, decision_point_id: str) -> dict:
         """Temporal replay: everything the deciding agent could see at that DP.
@@ -167,15 +178,15 @@ class Contract:
         dp_time = dp["created_at"]
         evidence = []
         for oid in dp.get("evidence_known", []):
-            obs = self.get("observation", oid)
-            if obs is None:
-                evidence.append({"id": oid, "error": "dangling observation reference"})
+            rec = self._resolve_ref(oid)
+            if rec is None:
+                evidence.append({"id": oid, "error": "dangling evidence reference"})
                 continue
-            if obs["created_at"] > dp_time:
+            if rec.get("created_at", rec.get("registered_at", "")) > dp_time:
                 evidence.append({"id": oid,
-                                "error": "TEMPORAL VIOLATION: observation post-dates decision"})
+                                "error": "TEMPORAL VIOLATION: evidence post-dates decision"})
                 continue
-            evidence.append(obs)
+            evidence.append(rec)
         eligible = []
         for iid in dp.get("eligible_actions", []):
             iv = self.get("intervention", iid)
@@ -251,7 +262,7 @@ class Contract:
 
     def manifest(self) -> dict:
         return {
-            "format": "learning-contract/v2",
+            "format": "learning-contract/v0.1-alpha",
             "record_counts": {
                 rtype: len(self._load(rtype)) for rtype in RECORD_TYPES
             },
