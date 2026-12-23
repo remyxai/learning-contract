@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/observation.json",
+  "title": "Observation",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "type": "string",
+      "const": "observation"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "investigation_id": {
+      "type": "string"
+    },
+    "intervention_id": {},
+    "measured_property": {},
+    "value": {},
+    "conditions": {},
+    "instrument": {},
+    "provenance": {},
+    "discriminates": {},
+    "established_scope": {},
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
+    },
+    "superseded_by": {}
+  },
+  "required": [
+    "record_type",
+    "id",
+    "investigation_id",
+    "intervention_id",
+    "measured_property",
+    "value",
+    "conditions",
+    "instrument",
+    "provenance",
+    "created_at"
+  ],
+  "additionalProperties": true
+}

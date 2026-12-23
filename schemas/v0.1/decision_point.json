@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/decision_point.json",
+  "title": "Decision Point",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "type": "string",
+      "const": "decision_point"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "investigation_id": {
+      "type": "string"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "objective": {},
+    "evidence_known": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "uncertainty_summary": {},
+    "eligible_actions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "selected_action": {},
+    "selection_rationale": {},
+    "selection_policy": {},
+    "selection_policy_version": {},
+    "selection_probability": {},
+    "expected_information_gain": {},
+    "retrieval_events": {},
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
+    }
+  },
+  "required": [
+    "record_type",
+    "id",
+    "investigation_id",
+    "sequence",
+    "objective",
+    "evidence_known",
+    "uncertainty_summary",
+    "eligible_actions",
+    "selected_action",
+    "selection_rationale",
+    "selection_policy",
+    "selection_policy_version",
+    "created_at"
+  ],
+  "additionalProperties": true
+}

@@ -107,55 +107,123 @@ class Contract:
             for rid, rec in self._load(rtype).items():
                 problems += [f"{rtype}/{rid}: {v}" for v in validate_record(rec)]
                 problems += self._check_refs(rtype, rec)
+        # Claim-version validation for KnowledgeApplication
+        if rtype == "knowledge_application":
+            claim_id = rec.get("knowledge_claim_id")
+            claim_ver = rec.get("knowledge_claim_version")
+            if claim_id and claim_ver:
+                claim = self.get("knowledge_claim", claim_id)
+                if claim and str(claim.get("version")) != str(claim_ver):
+                    problems.append(
+                        f"{rtype}/{rec['id']}: knowledge_claim_version "
+                        f"{claim_ver!r} does not match claim {claim_id}'s "
+                        f"version {claim.get('version')!r}")
         return problems
+
+    # Explicit reference specification per record type and field.
+    # Each entry maps (record_type, field) -> target_type or None.
+    # None means the reference is external (investigation_id) or resolves
+    # dynamically (evidence_known -> observation OR evidence).
+    REFERENCE_SPEC = {
+        # DecisionPoint
+        ("decision_point", "investigation_id"): None,  # external
+        ("decision_point", "evidence_known"): "observation_or_evidence",
+        ("decision_point", "eligible_actions"): "intervention",
+        ("decision_point", "selected_action"): "intervention",
+        # Intervention
+        ("intervention", "investigation_id"): None,
+        ("intervention", "governing_design"): "committed_evidence",
+        ("intervention", "decision_point_id"): "decision_point",
+        # Observation
+        ("observation", "investigation_id"): None,
+        ("observation", "intervention_id"): "intervention",
+        # KnowledgeClaim
+        ("knowledge_claim", "source_evidence_refs"): "observation_or_evidence",
+        ("knowledge_claim", "supersedes"): "knowledge_claim",
+        # KnowledgeApplication
+        ("knowledge_application", "knowledge_claim_id"): "knowledge_claim",
+        ("knowledge_application", "target_decision_id"): "decision_point",
+        # Outcome
+        ("outcome", "investigation_id"): None,
+        ("outcome", "decision_point_id"): "decision_point",
+        ("outcome", "intervention_id"): "intervention",
+        # Adjudication — subject_id resolves by subject_type
+        ("adjudication", "subject_id"): "typed_subject",
+        ("adjudication", "supporting_evidence_refs"): "observation_or_evidence",
+        # EvidenceValidity
+        ("evidence_validity", "evidence_ref"): "observation_or_evidence",
+        # Evidence
+        ("evidence", "investigation_id"): None,
+        ("evidence", "superseded_by"): "evidence",
+    }
 
     def _check_refs(self, rtype: str, rec: dict) -> list:
         problems = []
         for field in SCHEMAS[rtype]:
-            if not field.endswith(("_id", "_ids", "_refs")) and field not in (
-                    "source_evidence_refs", "supporting_evidence_refs",
-                    "evidence_known", "eligible_actions", "evidence_ref",
-                    "supersedes", "superseded_by", "selected_action"):
+            key = (rtype, field)
+            if key not in self.REFERENCE_SPEC:
                 continue
+            target_kind = self.REFERENCE_SPEC[key]
+            if target_kind is None:
+                continue  # external reference, not validated within contract
             value = rec.get(field)
             if value is None or _is_unknown(value):
                 continue
-            if isinstance(value, str):
-                targets = [(value, self._target_type(field))]
-            elif isinstance(value, list):
-                targets = [(v, self._target_type(field)) for v in value]
-            else:
-                continue
-            for vid, ttype in targets:
-                if ttype and self.get(ttype, vid) is None:
-                    problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {ttype}/{vid}")
-                elif ttype is None and vid and self._resolve_ref(vid) is None:
-                    # dynamic resolution: check observation + evidence
-                    problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid} (not in observations or evidence)")
+            refs = [value] if isinstance(value, str) else (value if isinstance(value, list) else [])
+            for vid in refs:
+                if target_kind == "observation_or_evidence":
+                    if self._resolve_ref(vid) is None:
+                        problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid}")
+                elif target_kind == "committed_evidence":
+                    problems += self._check_committed_design(rec, vid)
+                elif target_kind == "typed_subject":
+                    # Adjudication subject_id resolves by subject_type
+                    stype = rec.get("subject_type")
+                    if stype and self.get(stype, vid) is None:
+                        problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {stype}/{vid}")
+                else:
+                    if self.get(target_kind, vid) is None:
+                        problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {target_kind}/{vid}")
+        # superseded_by within same type (not in REFERENCE_SPEC for most types)
+        sb = rec.get("superseded_by")
+        if sb and not _is_unknown(sb) and (rtype, "superseded_by") not in self.REFERENCE_SPEC:
+            if self.get(rtype, sb) is None:
+                problems.append(f"{rtype}/{rec['id']}: dangling superseded_by -> {rtype}/{sb}")
+        # Claim-version validation for KnowledgeApplication
+        if rtype == "knowledge_application":
+            claim_id = rec.get("knowledge_claim_id")
+            claim_ver = rec.get("knowledge_claim_version")
+            if claim_id and claim_ver:
+                claim = self.get("knowledge_claim", claim_id)
+                if claim and str(claim.get("version")) != str(claim_ver):
+                    problems.append(
+                        f"{rtype}/{rec['id']}: knowledge_claim_version "
+                        f"{claim_ver!r} does not match claim {claim_id}'s "
+                        f"version {claim.get('version')!r}")
         return problems
 
-    @staticmethod
-    def _target_type(field: str) -> Optional[str]:
-        mapping = {
-            "investigation_id": None,  # investigations live outside this contract's scope
-            "decision_point_id": "decision_point",
-            "target_decision_id": "decision_point",
-            "intervention_id": "intervention",
-            "knowledge_claim_id": "knowledge_claim",
-            "evidence_ref": None,  # may be observation OR evidence — resolved dynamically
-            "superseded_by": None,  # type-dependent
-            "supersedes": "knowledge_claim",
-            "governing_design": "evidence",  # must resolve to a committed design_document
-        }
-        if field in ("evidence_known",):
-            return None  # may be observation or evidence ids
-        if field == "eligible_actions":
-            return "intervention"
-        if field == "selected_action":
-            return "intervention"
-        if field in ("source_evidence_refs", "supporting_evidence_refs"):
-            return None  # may be observation or evidence ids
-        return mapping.get(field)
+    def _check_committed_design(self, rec: dict, design_id: str) -> list:
+        """Validate governing_design: must be a committed design_document
+        whose commitment precedes the governed record."""
+        problems = []
+        ev = self.get("evidence", design_id)
+        if ev is None:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design -> {design_id} not found in evidence")
+            return problems
+        if ev.get("kind") != "design_document":
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design -> {design_id} is kind '{ev.get('kind')}', not design_document")
+        if ev.get("event") != "committed":
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design -> {design_id} event is '{ev.get('event')}', not committed")
+        # temporal precedence: commitment must precede governed record
+        commit_time = ev.get("registered_at", "")
+        rec_time = rec.get("created_at", rec.get("registered_at", ""))
+        if not commit_time:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design -> {design_id} has no registered_at (commitment timing required)")
+        elif not rec_time:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governed record has no created_at (temporal check requires a timestamp)")
+        elif commit_time > rec_time:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design commitment ({commit_time}) post-dates governed record ({rec_time})")
+        return problems
 
     def _resolve_ref(self, rid: str) -> Optional[dict]:
         """Resolve a reference that may point to an observation OR evidence record."""
@@ -165,11 +233,20 @@ class Contract:
         return self.get("evidence", rid)
 
     def decision_time_projection(self, decision_point_id: str) -> dict:
-        """Temporal replay: everything the deciding agent could see at that DP.
+        """Temporal replay: reconstruct what was available at a DecisionPoint.
 
-        Only observations with created_at <= the DP's created_at, filtered
-        further by the DP's own evidence_known list (which is authoritative —
-        an observation may exist but not yet have been consulted).
+        Faithful historical reconstruction, not indiscriminate masking:
+        - Evidence listed in evidence_known is included only if its timestamp
+          precedes the decision (future evidence = temporal violation).
+        - Eligible interventions are returned as they existed at decision time:
+          if the intervention's created_at precedes the decision AND it was
+          already executed (execution results predate the decision), those
+          results are PRESERVED — they were genuinely known. Otherwise,
+          actual_result, actual_cost and execution_status are replaced with
+          {"status": "not_yet"} markers.
+        - Other intervention fields (name, purpose, fidelity) are always
+          included — they describe the candidate, not its outcome.
+
         Deterministic and pure: identical inputs produce identical output.
         """
         dp = self.get("decision_point", decision_point_id)
@@ -182,7 +259,8 @@ class Contract:
             if rec is None:
                 evidence.append({"id": oid, "error": "dangling evidence reference"})
                 continue
-            if rec.get("created_at", rec.get("registered_at", "")) > dp_time:
+            rec_time = rec.get("created_at", rec.get("registered_at", ""))
+            if rec_time and rec_time > dp_time:
                 evidence.append({"id": oid,
                                 "error": "TEMPORAL VIOLATION: evidence post-dates decision"})
                 continue
@@ -190,7 +268,25 @@ class Contract:
         eligible = []
         for iid in dp.get("eligible_actions", []):
             iv = self.get("intervention", iid)
-            eligible.append(iv if iv else {"id": iid, "error": "dangling intervention reference"})
+            if iv is None:
+                eligible.append({"id": iid, "error": "dangling intervention reference"})
+            else:
+                iv_at_decision = dict(iv)
+                # Determine whether the intervention's outcome was genuinely
+                # known at decision time. Use outcome_available_at when present
+                # (the explicit availability timestamp); fall back to created_at
+                # only when the intervention was both proposed and completed in
+                # a single recorded act (the common case).
+                outcome_time = iv.get("outcome_available_at") or iv.get("created_at", "")
+                outcome_known = (outcome_time and outcome_time <= dp_time
+                                 and iv.get("execution_status") == "executed")
+                if not outcome_known:
+                    for field in ("actual_result", "actual_cost",
+                                  "execution_status"):
+                        val = iv_at_decision.get(field)
+                        if val is not None and not _is_unknown(val):
+                            iv_at_decision[field] = {"status": "not_yet"}
+                eligible.append(iv_at_decision)
         return {
             "decision_point_id": decision_point_id,
             "objective": dp["objective"],

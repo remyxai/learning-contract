@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remyxai.github.io/learning-contract/schemas/v0.1/intervention.json",
+  "title": "Intervention",
+  "type": "object",
+  "properties": {
+    "record_type": {
+      "type": "string",
+      "const": "intervention"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "investigation_id": {
+      "type": "string"
+    },
+    "name": {},
+    "intended_purpose": {},
+    "hypotheses_addressed": {},
+    "predicted_outcome": {},
+    "expected_cost": {},
+    "fidelity": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "execution_status": {
+      "type": "string",
+      "enum": [
+        "proposed",
+        "deferred",
+        "executed",
+        "failed"
+      ]
+    },
+    "execution_provenance": {
+      "type": "string",
+      "enum": [
+        "directly_observed",
+        "tool_attested",
+        "actor_reported"
+      ]
+    },
+    "governing_design": {},
+    "decision_point_id": {},
+    "actual_result": {},
+    "actual_cost": {},
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
+    },
+    "outcome_available_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
+    }
+  },
+  "required": [
+    "record_type",
+    "id",
+    "investigation_id",
+    "name",
+    "intended_purpose",
+    "fidelity",
+    "execution_status",
+    "actual_result"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,39 @@
+name: ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[test]"
+      - name: Run tests
+        run: python -m pytest tests/ -q --tb=short
+      - name: Validate schemas
+        run: python -c "from learning_contract.schema import SCHEMAS, RECORD_TYPES; assert len(SCHEMAS) == 9; assert len(RECORD_TYPES) == 9; print('9 record types validated')"
+      - name: Validate bundle fixture
+        run: |
+          python -c "
+          import json
+          from learning_contract.schema import validate_record
+          from learning_contract.contract import Contract
+          bundle = json.load(open('schemas/v0.1/bundle_fixture.json'))
+          errors = []
+          for rt, recs in bundle['records'].items():
+              for rec in recs:
+                  v = validate_record(rec)
+                  if v: errors.append(f'{rt}/{rec[\"id\"]}: {v}')
+          assert not errors, errors
+          print(f'Bundle fixture: {sum(len(r) for r in bundle[\"records\"].values())} records valid')
+          "
