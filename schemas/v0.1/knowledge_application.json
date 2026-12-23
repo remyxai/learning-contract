@@ -5,41 +5,39 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "knowledge_application"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
-    "knowledge_claim_id": {
-      "description": "Required"
-    },
-    "knowledge_claim_version": {
-      "description": "Required"
-    },
-    "target_decision_id": {
-      "description": "Required"
-    },
+    "knowledge_claim_id": {},
+    "knowledge_claim_version": {},
+    "target_decision_id": {},
     "applicability_assessment": {
-      "description": "Required"
+      "type": "string",
+      "enum": [
+        "applicable",
+        "inapplicable",
+        "uncertain"
+      ]
     },
-    "applicability_rationale": {
-      "description": "Required"
-    },
+    "applicability_rationale": {},
     "action_influenced": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -51,28 +49,26 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
-    "revalidation_required": {
-      "description": "Required"
-    },
+    "revalidation_required": {},
     "observed_result": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -84,25 +80,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "adjudicated_applicability": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -114,25 +110,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "realized_decision_impact": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -144,7 +140,8 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     }

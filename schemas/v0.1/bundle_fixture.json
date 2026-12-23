@@ -1,0 +1,161 @@
+{
+  "format": "learning-contract/v0.1-alpha",
+  "records": {
+    "evidence": [
+      {
+        "record_type": "evidence",
+        "id": "design1",
+        "investigation_id": "inv1",
+        "kind": "design_document",
+        "ref": "sha256:abc123",
+        "description": "Committed experimental design",
+        "registered_by": "agent:opus-5",
+        "registered_at": "2026-01-01T00:01:00Z",
+        "event": "committed"
+      }
+    ],
+    "intervention": [
+      {
+        "record_type": "intervention",
+        "id": "int1",
+        "investigation_id": "inv1",
+        "name": "run coverage test",
+        "intended_purpose": "measure SPCI coverage",
+        "fidelity": 0,
+        "execution_status": "executed",
+        "actual_result": {
+          "coverage": 0.873
+        },
+        "actual_cost": {
+          "wall_seconds": 16
+        },
+        "execution_provenance": "directly_observed",
+        "governing_design": "design1",
+        "created_at": "2026-01-01T00:02:00Z"
+      }
+    ],
+    "observation": [
+      {
+        "record_type": "observation",
+        "id": "obs1",
+        "investigation_id": "inv1",
+        "intervention_id": "int1",
+        "measured_property": "sequential_coverage",
+        "value": 0.873,
+        "conditions": "n_train=400, n_test=150, seed=42, cl=0.9",
+        "instrument": "pytest",
+        "provenance": "directly_observed",
+        "established_scope": "single seed (42), 150 sequential points",
+        "created_at": "2026-01-01T00:03:00Z"
+      },
+      {
+        "record_type": "observation",
+        "id": "obs_dist",
+        "investigation_id": "inv1",
+        "intervention_id": "int1",
+        "measured_property": "sequential_coverage_distribution",
+        "value": 0.854,
+        "conditions": "21 seeds (0-19 + 42), n_test=150 each",
+        "instrument": "pytest",
+        "provenance": "directly_observed",
+        "established_scope": "21 seeds, 150 points each",
+        "created_at": "2026-01-01T00:03:30Z"
+      }
+    ],
+    "decision_point": [
+      {
+        "record_type": "decision_point",
+        "id": "dp1",
+        "investigation_id": "inv1",
+        "sequence": 1,
+        "objective": "Is the coverage deficit a defect or expected?",
+        "evidence_known": [
+          "obs1"
+        ],
+        "uncertainty_summary": "Single-seed measurement; distribution unknown",
+        "eligible_actions": [
+          "int1"
+        ],
+        "selected_action": {
+          "status": "unknown"
+        },
+        "selection_rationale": "Initial assessment",
+        "selection_policy": "manual",
+        "selection_policy_version": "1",
+        "created_at": "2026-01-01T00:02:30Z"
+      }
+    ],
+    "knowledge_claim": [
+      {
+        "record_type": "knowledge_claim",
+        "id": "kc1",
+        "version": "1",
+        "statement": "SPCI coverage is 87.3% on seed 42",
+        "knowledge_type": "scoped_finding",
+        "category": "empirical",
+        "authority_class": "encoded_behavior",
+        "established_scope": "single seed, 150 points",
+        "claim_scope": "SPCI coverage under this estimator configuration",
+        "source_evidence_refs": [
+          "obs1"
+        ],
+        "derivation_method": "measured",
+        "applicability_conditions": "estimator config at head 9571aa9",
+        "exclusion_conditions": "other seeds may differ",
+        "adjudication_status": "unadjudicated"
+      },
+      {
+        "record_type": "knowledge_claim",
+        "id": "kc2",
+        "version": "2",
+        "statement": "SPCI mean coverage is 85.4% across 21 seeds",
+        "knowledge_type": "scoped_finding",
+        "category": "empirical",
+        "authority_class": "encoded_behavior",
+        "established_scope": "21 seeds, 150 points each",
+        "claim_scope": "SPCI mean coverage across series draws",
+        "source_evidence_refs": [
+          "obs1",
+          "obs_dist"
+        ],
+        "derivation_method": "measured",
+        "applicability_conditions": "estimator config at head 9571aa9",
+        "exclusion_conditions": "other configs untested",
+        "adjudication_status": "unadjudicated",
+        "supersedes": "kc1"
+      },
+      {
+        "record_type": "knowledge_claim",
+        "id": "kc_norm",
+        "version": "1",
+        "statement": "SPCI PR is ready when deficit is within atol=0.05",
+        "knowledge_type": "applicability_condition",
+        "category": "normative",
+        "authority_class": "encoded_behavior",
+        "authority_ref": "mapie/tests/test_time_series_regression.py:579",
+        "source_evidence_refs": [
+          "design1"
+        ],
+        "derivation_method": "discovered_in_codebase",
+        "applicability_conditions": "head 9571aa9; tolerance may change",
+        "exclusion_conditions": "other interval methods have different tolerances",
+        "adjudication_status": "unadjudicated"
+      }
+    ],
+    "knowledge_application": [],
+    "outcome": [],
+    "adjudication": [],
+    "evidence_validity": []
+  },
+  "record_counts": {
+    "evidence": 1,
+    "intervention": 1,
+    "observation": 2,
+    "decision_point": 1,
+    "knowledge_claim": 3,
+    "knowledge_application": 0,
+    "outcome": 0,
+    "adjudication": 0,
+    "evidence_validity": 0
+  }
+}

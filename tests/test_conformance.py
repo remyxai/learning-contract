@@ -26,12 +26,10 @@ def _ts(n):
 
 class TestReferentialIntegrity:
     def test_valid_bundle_validates_clean(self, store):
-        store.add("observation", id="obs1", investigation_id="inv1",
-                  intervention_id="int1",
-                  measured_property="coverage", value=0.87,
-                  conditions="seed 42", instrument="pytest",
-                  provenance="directly_observed",
-                  created_at=_ts(1), discriminates="coverage deficit")
+        # validate() must check the observation->intervention reference too,
+        # not just decision_point->evidence. obs1 cites int1; int1 is present
+        # by the time validate() runs, so the bundle is clean. (The dangling
+        # direction is covered by TestReferenceIntegrity below.)
         store.add("intervention", id="int1", investigation_id="inv1",
                   name="run test", intended_purpose="measure coverage",
                   fidelity=0, execution_status="executed",
@@ -39,6 +37,12 @@ class TestReferentialIntegrity:
                   actual_cost={"wall_seconds": 16},
                   execution_provenance="directly_observed",
                   created_at=_ts(2))
+        store.add("observation", id="obs1", investigation_id="inv1",
+                  intervention_id="int1",
+                  measured_property="coverage", value=0.87,
+                  conditions="seed 42", instrument="pytest",
+                  provenance="directly_observed",
+                  created_at=_ts(1), discriminates="coverage deficit")
         store.add("decision_point", id="dp1", investigation_id="inv1",
                   sequence=1, objective="assess coverage",
                   evidence_known=["obs1"], uncertainty_summary="unknown",
@@ -118,9 +122,30 @@ class TestCommitmentIntegrity:
         problems = store.validate()
         assert any("post-dates" in p for p in problems)
 
+    def test_missing_timestamp_detected(self, store):
+        # a governed intervention with no created_at cannot be checked for
+        # commitment precedence — that absence must itself be flagged
+        store.add("evidence", id="design1", investigation_id="inv1",
+                  kind="design_document", ref="sha256:abc",
+                  description="committed design", event="committed",
+                  registered_by="agent", registered_at=_ts(1))
+        store.add("intervention", id="int1", investigation_id="inv1",
+                  name="experiment", intended_purpose="test",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"ok": True},
+                  actual_cost={"minutes": 5},
+                  execution_provenance="directly_observed",
+                  governing_design="design1")
+        problems = store.validate()
+        assert any("no created_at" in p for p in problems), problems
+
 
 class TestTemporalReplay:
     def test_post_decision_results_stripped(self, store):
+        # int1 is created at _ts(5), after the decision at _ts(2): every
+        # post-decision field — actual_result, actual_cost AND
+        # execution_status — must read {"status": "not_yet"} in the
+        # decision-time projection.
         store.add("observation", id="obs1", investigation_id="inv1",
                   intervention_id="int1",
                   measured_property="baseline", value=0.5,
@@ -183,12 +208,35 @@ class TestTemporalReplay:
 
 class TestKnowledgeLifecycle:
     def test_supersession_preserves_history(self, store):
+        # The intervention both measurements came from (observations must
+        # reference an intervention that exists — see TestReferenceIntegrity).
+        store.add("intervention", id="int1", investigation_id="inv1",
+                  name="run SPCI", intended_purpose="measure coverage",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"coverage": 0.873},
+                  execution_provenance="directly_observed",
+                  created_at=_ts(0))
+        # The single-seed measurement that backed kc1.
         store.add("observation", id="obs_spci", investigation_id="inv1",
                   intervention_id="int1",
                   measured_property="SPCI coverage", value=0.873,
                   conditions="seed 42, n=150", instrument="pytest",
                   provenance="directly_observed",
+                  established_scope="single seed, 150 points",
                   created_at=_ts(0))
+        # The 21-seed distribution measurement. kc2 must cite THIS record
+        # (alongside obs_spci) — a revision claiming "mean across 21 seeds"
+        # while still citing only the single-seed observation is precisely
+        # the evidence-fidelity failure the established_scope/claim_scope
+        # pair exists to expose: the claim's scope grew without the
+        # supporting evidence growing with it.
+        store.add("observation", id="obs_distribution", investigation_id="inv1",
+                  intervention_id="int1",
+                  measured_property="SPCI coverage", value=0.854,
+                  conditions="21 seeds, n=150 each", instrument="pytest",
+                  provenance="directly_observed",
+                  established_scope="21 seeds, 150 points each",
+                  created_at=_ts(1))
         store.add("knowledge_claim", id="kc1", investigation_id="inv1",
                   statement="SPCI coverage is 87.3%",
                   knowledge_type="scoped_finding",
@@ -197,23 +245,40 @@ class TestKnowledgeLifecycle:
                   applicability_conditions="seed 42, n=150; "
                                            "estimator config at head 9571aa9",
                   exclusion_conditions="other seeds may differ",
+                  established_scope="single seed, 150 points",
+                  claim_scope="SPCI coverage at seed 42",
                   adjudication_status="pending",
-                  created_at=_ts(1),
+                  created_at=_ts(2),
                   version="1")
         store.add("knowledge_claim", id="kc2", investigation_id="inv1",
                   statement="SPCI mean coverage is 85.4% across 21 seeds",
                   knowledge_type="scoped_finding",
-                  source_evidence_refs=["obs_spci"],
+                  source_evidence_refs=["obs_spci", "obs_distribution"],
                   derivation_method="measured",
                   applicability_conditions="21 seeds, n=150 each; "
                                            "estimator config at head 9571aa9",
                   exclusion_conditions="other configs untested",
+                  established_scope="21 seeds, 150 points each",
+                  claim_scope="SPCI mean coverage across series draws",
                   adjudication_status="pending",
-                  created_at=_ts(2),
+                  created_at=_ts(3),
                   version="2", supersedes="kc1")
         # both versions exist
         assert store.get("knowledge_claim", "kc1") is not None
         assert store.get("knowledge_claim", "kc2") is not None
+        # scope fields distinguish what each version's evidence establishes
+        # from what each version asserts
+        assert store.get("knowledge_claim", "kc1")["established_scope"] == \
+            "single seed, 150 points"
+        assert store.get("knowledge_claim", "kc1")["claim_scope"] == \
+            "SPCI coverage at seed 42"
+        assert store.get("knowledge_claim", "kc2")["established_scope"] == \
+            "21 seeds, 150 points each"
+        assert store.get("knowledge_claim", "kc2")["claim_scope"] == \
+            "SPCI mean coverage across series draws"
+        # kc2's evidence base actually contains the distribution measurement
+        assert "obs_distribution" in store.get("knowledge_claim", "kc2")[
+            "source_evidence_refs"]
         assert store.validate() == []
 
     def test_evidence_registration_distinct_from_availability(self, store):
@@ -224,6 +289,90 @@ class TestKnowledgeLifecycle:
         # the registration exists even though no payload is embedded
         assert store.get("evidence", "ev1") is not None
         assert store.validate() == []
+
+
+class TestEvidentialAdequacy:
+    def test_overscoped_claim_flagged(self, store):
+        """Negative evidentiary-adequacy fixture.
+
+        The claim's claim_scope (all series draws) is broader than its
+        established_scope (one seed). The contract validates this
+        STRUCTURALLY — it is a well-formed record, and the schema cannot
+        judge scope adequacy in general — but the scope pair makes the
+        overreach machine-readable: adjudication_status="disputed" marks
+        it, and any consumer comparing the two fields can flag it without
+        parsing prose.
+        """
+        store.add("intervention", id="int1", investigation_id="inv1",
+                  name="run SPCI", intended_purpose="measure coverage",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"coverage": 0.873},
+                  execution_provenance="directly_observed",
+                  created_at=_ts(0))
+        store.add("observation", id="obs_spci", investigation_id="inv1",
+                  intervention_id="int1",
+                  measured_property="SPCI coverage", value=0.873,
+                  conditions="seed 42, n=150", instrument="pytest",
+                  provenance="directly_observed",
+                  established_scope="single seed, 150 points",
+                  created_at=_ts(1))
+        store.add("knowledge_claim", id="kc_overscoped",
+                  investigation_id="inv1",
+                  statement="SPCI coverage is reliable across all draws",
+                  knowledge_type="scoped_finding",
+                  source_evidence_refs=["obs_spci"],
+                  derivation_method="measured",
+                  applicability_conditions="n=150; "
+                                           "estimator config at head 9571aa9",
+                  exclusion_conditions="none recorded",
+                  # the overreach: claims every draw, evidence covers one seed
+                  established_scope="single seed, 150 points",
+                  claim_scope="SPCI coverage across all series draws",
+                  adjudication_status="disputed",
+                  created_at=_ts(2),
+                  version="1")
+        # structurally valid: validate() reports no violations
+        assert store.validate() == []
+        rec = store.get("knowledge_claim", "kc_overscoped")
+        assert rec["established_scope"] == "single seed, 150 points"
+        assert rec["claim_scope"] == "SPCI coverage across all series draws"
+        assert rec["adjudication_status"] == "disputed"
+
+
+class TestReferenceIntegrity:
+    def test_observation_must_reference_intervention(self, store):
+        store.add("observation", id="obs_dangling", investigation_id="inv1",
+                  intervention_id="int_missing",
+                  measured_property="x", value=1, conditions="c",
+                  instrument="i", provenance="directly_observed",
+                  created_at=_ts(1), discriminates="")
+        problems = store.validate()
+        assert any("dangling" in p and "int_missing" in p
+                   for p in problems), problems
+
+    def test_adjudication_subject_resolves(self, store):
+        store.add("observation", id="obs1", investigation_id="inv1",
+                  intervention_id="int1",
+                  measured_property="x", value=1, conditions="c",
+                  instrument="i", provenance="directly_observed",
+                  created_at=_ts(1), discriminates="")
+        store.add("intervention", id="int1", investigation_id="inv1",
+                  name="probe", intended_purpose="baseline",
+                  fidelity=0, execution_status="executed",
+                  actual_result={"ok": True},
+                  execution_provenance="directly_observed",
+                  created_at=_ts(2))
+        store.add("adjudication", id="adj1",
+                  subject_type="knowledge_claim",
+                  subject_id="kc_missing",
+                  criteria="evidence supports statement",
+                  reviewer="human:reviewer", independence="human_review",
+                  verdict="accepted",
+                  supporting_evidence_refs=["obs1"],
+                  created_at=_ts(3))
+        problems = store.validate()
+        assert any("dangling" in p and "kc_missing" in p
+                   for p in problems), problems
 
 
 class TestManifest:

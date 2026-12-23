@@ -5,38 +5,33 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "outcome"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "investigation_id": {
-      "description": "Required"
+      "type": "string"
     },
-    "empirical_result": {
-      "description": "Required"
-    },
-    "epistemic_status": {
-      "description": "Required"
-    },
-    "engineering_disposition": {
-      "description": "Required"
-    },
+    "empirical_result": {},
+    "epistemic_status": {},
+    "engineering_disposition": {},
     "downstream_outcome": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -48,16 +43,13 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
-    "basis": {
-      "description": "Required"
-    },
-    "supersedes": {
-      "description": "Optional"
-    }
+    "basis": {},
+    "supersedes": {}
   },
   "required": [
     "record_type",

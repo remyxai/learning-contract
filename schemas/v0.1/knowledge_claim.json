@@ -5,38 +5,63 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "knowledge_claim"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "version": {
-      "description": "Required"
+      "type": [
+        "string",
+        "integer"
+      ]
     },
-    "statement": {
-      "description": "Required"
+    "statement": {},
+    "knowledge_type": {},
+    "category": {
+      "type": "string",
+      "enum": [
+        "empirical",
+        "explanatory",
+        "methodological",
+        "normative",
+        "intervention",
+        "economic"
+      ]
     },
-    "knowledge_type": {
-      "description": "Required"
+    "authority_class": {
+      "type": "string",
+      "enum": [
+        "authorized",
+        "encoded_behavior",
+        "historical_intent",
+        "scientific_constraint",
+        "agent_proposed"
+      ]
     },
+    "authority_ref": {},
+    "established_scope": {},
+    "claim_scope": {},
     "source_evidence_refs": {
-      "description": "Required"
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
-    "derivation_method": {
-      "description": "Required"
-    },
-    "applicability_conditions": {
-      "description": "Required"
-    },
-    "exclusion_conditions": {
-      "description": "Required"
-    },
+    "derivation_method": {},
+    "applicability_conditions": {},
+    "exclusion_conditions": {},
     "adjudication_status": {
-      "description": "Required"
+      "type": "string",
+      "enum": [
+        "unadjudicated",
+        "adjudicated",
+        "disputed"
+      ]
     },
-    "supersedes": {
-      "description": "Optional"
-    }
+    "supersedes": {}
   },
   "required": [
     "record_type",

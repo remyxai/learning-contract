@@ -28,8 +28,8 @@ Nine record types form the relational model. Each record carries a stable
 |---|---|
 | **DecisionPoint** | Decision-time evidence snapshot, objective, uncertainty, eligible alternatives, selected action, policy/version, rationale |
 | **Intervention** | Purpose, predicted vs observed result, execution status, actual cost, instrument refs |
-| **Observation** | Measured property, value, conditions, instrument, evidence provenance |
-| **KnowledgeClaim** | Scoped finding, applicability conditions, exclusions, evidence refs, adjudication |
+| **Observation** | Measured property, value, conditions, instrument, evidence provenance, established scope |
+| **KnowledgeClaim** | Scoped finding with category, authority class/ref, established/claim scope, applicability conditions, exclusions, evidence refs, adjudication |
 | **KnowledgeApplication** | Claim + target decision refs, assessed applicability, observed result |
 | **Outcome** | Empirical result, epistemic status, engineering disposition, downstream outcome |
 | **Adjudication** | Subject, criteria, reviewer identity/independence, verdict, supporting evidence |
@@ -131,6 +131,52 @@ Closed vocabulary for how execution facts are known:
 |---|---|
 | `discovered` | Ordinary registration (the default when absent) |
 | `committed` | The design became binding; `registered_at` = lock moment |
+
+## 8a. Knowledge categories
+
+Claims carry a `category` describing what kind of knowledge they represent:
+
+| Category | Description |
+|---|---|
+| `empirical` | Established through measurement |
+| `explanatory` | Plausible causal mechanism |
+| `methodological` | How to resolve uncertainty |
+| `normative` | What constitutes an acceptable outcome |
+| `intervention` | Available changes and expected consequences |
+| `economic` | Whether resolving or intervening is worthwhile |
+
+## 8b. Authority classes
+
+Independently of category, claims carry an `authority_class` describing why
+they should be trusted or applied:
+
+| Authority | Description |
+|---|---|
+| `authorized` | Explicit maintainer/stakeholder requirement |
+| `encoded_behavior` | Discovered in existing tests or configurations |
+| `historical_intent` | Inferred from previous decisions or PRs |
+| `scientific_constraint` | Published theoretical guarantee |
+| `agent_proposed` | Candidate criterion requiring adoption |
+
+Authority is **claim- and decision-dependent**, not a universal ranking.
+A maintainer can authorize an acceptance criterion but cannot override an
+empirical observation or mathematical guarantee.
+
+Historical conventions must not automatically become binding requirements
+because an intelligence retrieved them. Discovery never auto-promotes authority.
+
+Normative claims additionally carry `authority_ref` naming the source (test
+file, PR body, paper, maintainer statement).
+
+## 8c. Evidence fidelity
+
+Observations carry `established_scope` recording what the measurement
+actually establishes at its achieved fidelity. Claims carry both
+`established_scope` (the supporting evidence's scope) and `claim_scope`
+(what the finding asserts, which may be broader).
+
+A consumer must be able to identify when a claim extends beyond its
+supporting evidence.
 
 ## 9. Knowledge lifecycle operations
 

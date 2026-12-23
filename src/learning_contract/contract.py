@@ -122,25 +122,24 @@ class Contract:
         # Intervention
         ("intervention", "investigation_id"): None,
         ("intervention", "governing_design"): "committed_evidence",
+        ("intervention", "decision_point_id"): "decision_point",
         # Observation
         ("observation", "investigation_id"): None,
+        ("observation", "intervention_id"): "intervention",
         # KnowledgeClaim
-        ("knowledge_claim", "investigation_id"): None,
         ("knowledge_claim", "source_evidence_refs"): "observation_or_evidence",
         ("knowledge_claim", "supersedes"): "knowledge_claim",
         # KnowledgeApplication
-        ("knowledge_application", "investigation_id"): None,
         ("knowledge_application", "knowledge_claim_id"): "knowledge_claim",
         ("knowledge_application", "target_decision_id"): "decision_point",
         # Outcome
         ("outcome", "investigation_id"): None,
         ("outcome", "decision_point_id"): "decision_point",
         ("outcome", "intervention_id"): "intervention",
-        # Adjudication
-        ("adjudication", "investigation_id"): None,
+        # Adjudication — subject_id resolves by subject_type
+        ("adjudication", "subject_id"): "typed_subject",
         ("adjudication", "supporting_evidence_refs"): "observation_or_evidence",
         # EvidenceValidity
-        ("evidence_validity", "investigation_id"): None,
         ("evidence_validity", "evidence_ref"): "observation_or_evidence",
         # Evidence
         ("evidence", "investigation_id"): None,
@@ -166,6 +165,11 @@ class Contract:
                         problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid}")
                 elif target_kind == "committed_evidence":
                     problems += self._check_committed_design(rec, vid)
+                elif target_kind == "typed_subject":
+                    # Adjudication subject_id resolves by subject_type
+                    stype = rec.get("subject_type")
+                    if stype and self.get(stype, vid) is None:
+                        problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {stype}/{vid}")
                 else:
                     if self.get(target_kind, vid) is None:
                         problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {target_kind}/{vid}")
@@ -191,7 +195,11 @@ class Contract:
         # temporal precedence: commitment must precede governed record
         commit_time = ev.get("registered_at", "")
         rec_time = rec.get("created_at", rec.get("registered_at", ""))
-        if commit_time and rec_time and commit_time > rec_time:
+        if not commit_time:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design -> {design_id} has no registered_at (commitment timing required)")
+        elif not rec_time:
+            problems.append(f"{rec.get('record_type')}/{rec['id']}: governed record has no created_at (temporal check requires a timestamp)")
+        elif commit_time > rec_time:
             problems.append(f"{rec.get('record_type')}/{rec['id']}: governing_design commitment ({commit_time}) post-dates governed record ({rec_time})")
         return problems
 

@@ -5,34 +5,43 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "adjudication"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "subject_type": {
-      "description": "Required"
+      "type": "string",
+      "enum": [
+        "knowledge_claim",
+        "knowledge_application",
+        "outcome",
+        "decision_point"
+      ]
     },
-    "subject_id": {
-      "description": "Required"
-    },
-    "criteria": {
-      "description": "Required"
-    },
-    "reviewer": {
-      "description": "Required"
-    },
+    "subject_id": {},
+    "criteria": {},
+    "reviewer": {},
     "independence": {
-      "description": "Required"
+      "type": "string",
+      "enum": [
+        "independent",
+        "same_agent",
+        "human_review"
+      ]
     },
-    "verdict": {
-      "description": "Required"
-    },
+    "verdict": {},
     "supporting_evidence_refs": {
-      "description": "Required"
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "created_at": {
-      "description": "Required"
+      "type": "string",
+      "pattern": "^\\d{4}-"
     }
   },
   "required": [

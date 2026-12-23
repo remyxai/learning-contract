@@ -5,38 +5,33 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "intervention"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "investigation_id": {
-      "description": "Required"
+      "type": "string"
     },
-    "name": {
-      "description": "Required"
-    },
-    "intended_purpose": {
-      "description": "Required"
-    },
-    "hypotheses_addressed": {
-      "description": "Optional"
-    },
+    "name": {},
+    "intended_purpose": {},
+    "hypotheses_addressed": {},
     "predicted_outcome": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -48,25 +43,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "expected_cost": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -78,41 +73,48 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "fidelity": {
-      "description": "Required"
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
     },
     "execution_status": {
-      "description": "Required"
+      "type": "string",
+      "enum": [
+        "proposed",
+        "deferred",
+        "executed",
+        "failed"
+      ]
     },
     "execution_provenance": {
+      "type": "string",
       "enum": [
         "directly_observed",
         "tool_attested",
         "actor_reported"
       ]
     },
-    "governing_design": {
-      "description": "Optional"
-    },
+    "governing_design": {},
     "decision_point_id": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -124,25 +126,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "actual_result": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -154,25 +156,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "actual_cost": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -184,9 +186,14 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-"
     }
   },
   "required": [

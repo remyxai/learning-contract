@@ -5,44 +5,48 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "decision_point"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "investigation_id": {
-      "description": "Required"
+      "type": "string"
     },
     "sequence": {
-      "description": "Required"
+      "type": "integer",
+      "minimum": 0
     },
-    "objective": {
-      "description": "Required"
-    },
+    "objective": {},
     "evidence_known": {
-      "description": "Required"
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
-    "uncertainty_summary": {
-      "description": "Required"
-    },
+    "uncertainty_summary": {},
     "eligible_actions": {
-      "description": "Required"
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "selected_action": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -54,25 +58,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "selection_rationale": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -84,31 +88,27 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
-    "selection_policy": {
-      "description": "Required"
-    },
-    "selection_policy_version": {
-      "description": "Required"
-    },
+    "selection_policy": {},
+    "selection_policy_version": {},
     "selection_probability": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -120,25 +120,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "expected_information_gain": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -150,25 +150,25 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "retrieval_events": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -180,12 +180,14 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "created_at": {
-      "description": "Required"
+      "type": "string",
+      "pattern": "^\\d{4}-"
     }
   },
   "required": [

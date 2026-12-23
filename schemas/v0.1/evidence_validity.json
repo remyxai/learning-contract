@@ -5,32 +5,22 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "evidence_validity"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
-    "evidence_ref": {
-      "description": "Required"
-    },
-    "applicable_versions": {
-      "description": "Required"
-    },
-    "applicable_environments": {
-      "description": "Required"
-    },
-    "conditions": {
-      "description": "Required"
-    },
+    "evidence_ref": {},
+    "applicable_versions": {},
+    "applicable_environments": {},
+    "conditions": {},
     "known_since": {
-      "description": "Required"
+      "type": "string"
     },
-    "superseded_by": {
-      "description": "Optional"
-    },
-    "invalidation_reason": {
-      "description": "Optional"
-    }
+    "superseded_by": {},
+    "invalidation_reason": {}
   },
   "required": [
     "record_type",

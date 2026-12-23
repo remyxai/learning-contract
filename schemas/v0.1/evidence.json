@@ -5,15 +5,18 @@
   "type": "object",
   "properties": {
     "record_type": {
+      "type": "string",
       "const": "evidence"
     },
     "id": {
-      "description": "Required"
+      "type": "string",
+      "minLength": 1
     },
     "investigation_id": {
-      "description": "Required"
+      "type": "string"
     },
     "kind": {
+      "type": "string",
       "enum": [
         "source_document",
         "receipt",
@@ -24,27 +27,22 @@
         "design_document"
       ]
     },
-    "ref": {
-      "description": "Required"
-    },
-    "description": {
-      "description": "Required"
-    },
+    "ref": {},
+    "description": {},
     "produced_by": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object"
-          ]
+          "not": {
+            "required": [
+              "status"
+            ]
+          }
         },
         {
           "type": "object",
           "properties": {
             "status": {
+              "type": "string",
               "enum": [
                 "unknown",
                 "not_exposed",
@@ -56,25 +54,24 @@
           },
           "required": [
             "status"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },
-    "registered_by": {
-      "description": "Required"
-    },
+    "registered_by": {},
     "registered_at": {
-      "description": "Required"
+      "type": "string",
+      "pattern": "^\\d{4}-"
     },
     "event": {
+      "type": "string",
       "enum": [
         "discovered",
         "committed"
       ]
     },
-    "superseded_by": {
-      "description": "Optional"
-    }
+    "superseded_by": {}
   },
   "required": [
     "record_type",

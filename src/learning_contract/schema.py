@@ -102,6 +102,8 @@ SCHEMAS = {
         # cost convention (LC-3c audit): dict with named units
         # {reasoning_tokens, api_usd, compute_minutes, wall_minutes}; omit N/A units
         "actual_cost": (False, True),
+        "created_at": (False, False),         # when the intervention was recorded;
+                                              # required for commitment temporal check
     },
     "observation": {
         "id": (True, False),
@@ -117,6 +119,12 @@ SCHEMAS = {
         # derivable redundancy — never a capture-time wastefulness label).
         "discriminates": (False, False),     # {resolved_uncertainty, eliminated_hypotheses,
                                               #  discriminated_between}
+        # Round-19: what this measurement actually establishes at its
+        # achieved fidelity. A single-seed observation and a distribution-
+        # level finding must not become interchangeable claims merely
+        # because both report the same metric.
+        "established_scope": (False, False),  # e.g. "single seed, 150 points" or
+                                              # "10-seed distribution"
         "created_at": (True, False),
         "superseded_by": (False, False),     # observation id, if superseded
     },
@@ -127,7 +135,22 @@ SCHEMAS = {
         "knowledge_type": (True, False),      # raw_observation | scoped_finding | mechanism |
                                               # general_principle | applicability_condition |
                                               # hard_negative | suggested_intervention
-        "source_evidence_refs": (True, False),   # observation ids
+        # Round-19 campaign refinement: category and authority are SEPARATE
+        # dimensions. Category describes what KIND of knowledge; authority
+        # describes WHY it should be trusted or applied.
+        "category": (False, False),           # empirical | explanatory | methodological |
+                                              # normative | intervention | economic
+        "authority_class": (False, False),    # authorized | encoded_behavior |
+                                              # historical_intent | scientific_constraint |
+                                              # agent_proposed
+        "authority_ref": (False, False),      # source of authority (test file, PR, paper,
+                                              # maintainer statement) when category=normative
+        # Round-19: measurement scope ≠ claim scope. A consumer must be able
+        # to identify when a claim extends beyond its supporting evidence.
+        "established_scope": (False, False),  # what the supporting evidence actually
+                                              # establishes (e.g. "150 observations, seed 42")
+        "claim_scope": (False, False),        # what the finding asserts (may be broader)
+        "source_evidence_refs": (True, False),   # observation ids or evidence ids
         "derivation_method": (True, False),
         "applicability_conditions": (True, False),
         "exclusion_conditions": (True, False),
@@ -243,6 +266,25 @@ REGISTRATION_EVENTS = (
     "committed",    # the design became binding (registered_at = lock moment)
 )
 
+# Round-19 campaign refinement: knowledge category and authority are
+# separate dimensions (REMYX-429 amendment).
+KNOWLEDGE_CATEGORIES = (
+    "empirical",        # established through measurement
+    "explanatory",      # plausible causal mechanism
+    "methodological",   # how to resolve uncertainty
+    "normative",        # what constitutes an acceptable outcome
+    "intervention",     # available changes and expected consequences
+    "economic",         # whether resolving/intervening is worthwhile
+)
+
+AUTHORITY_CLASSES = (
+    "authorized",           # explicit maintainer/stakeholder requirement
+    "encoded_behavior",     # discovered in existing tests/configs
+    "historical_intent",    # inferred from previous decisions/PRs
+    "scientific_constraint", # published theoretical guarantee
+    "agent_proposed",       # candidate requiring adoption
+)
+
 
 def validate_record(record: dict) -> list:
     """Return a list of violations (empty = valid). Checks: record type,
@@ -278,6 +320,22 @@ def validate_record(record: dict) -> list:
             if kind not in EVIDENCE_KINDS:
                 violations.append(
                     f"kind: {kind!r} not in {EVIDENCE_KINDS}")
+    if rtype == "knowledge_claim":
+        cat = record.get("category")
+        if cat is not None and cat not in KNOWLEDGE_CATEGORIES:
+            violations.append(
+                f"category: {cat!r} not in {KNOWLEDGE_CATEGORIES}")
+        auth = record.get("authority_class")
+        if auth is not None and auth not in AUTHORITY_CLASSES:
+            violations.append(
+                f"authority_class: {auth!r} not in {AUTHORITY_CLASSES}")
+    if rtype == "adjudication":
+        subj = record.get("subject_type")
+        ADJUDICATION_SUBJECTS = ("knowledge_claim", "knowledge_application",
+                                 "outcome", "decision_point")
+        if subj is not None and subj not in ADJUDICATION_SUBJECTS:
+            violations.append(
+                f"subject_type: {subj!r} not in {ADJUDICATION_SUBJECTS}")
     for field, (required, may_be_unknown) in SCHEMAS[rtype].items():
         value = record.get(field)
         if isinstance(value, dict) and "status" in value:
