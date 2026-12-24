@@ -70,6 +70,21 @@ class TestJsonSchemaValidRecords:
             "actual_result": {"status": "not_yet"},
         }, schema)
 
+    def test_decision_point_with_unknown_eligible_actions(self):
+        schema = _load_schema("decision_point")
+        _validate({
+            "record_type": "decision_point", "id": "dp1",
+            "investigation_id": "inv1", "sequence": 1,
+            "objective": "apply prior knowledge",
+            "evidence_known": ["ev1"],
+            "uncertainty_summary": "applicability",
+            "eligible_actions": {"status": "not_exposed"},
+            "selected_action": {"status": "unknown"},
+            "selection_rationale": "knowledge application",
+            "selection_policy": "manual", "selection_policy_version": "1",
+            "created_at": "2026-01-01T00:00:00Z",
+        }, schema)
+
 
 class TestJsonSchemaInvalidRecords:
     """Negative: invalid records are rejected by the published schemas."""
