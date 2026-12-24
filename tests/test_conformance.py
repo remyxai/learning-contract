@@ -498,6 +498,48 @@ class TestClaimVersionValidation:
         assert any("version" in p and "does not match" in p for p in problems)
 
 
+class TestEligibleActionsUnknown:
+    """eligible_actions may be an unknown marker when alternatives were
+    not formally proposed (e.g. knowledge-application decisions)."""
+
+    def test_unknown_eligible_actions_validates(self, store):
+        store.add("evidence", id="ev_design", investigation_id="inv1",
+                  kind="design_document", ref="sha256:abc",
+                  description="design", registered_by="agent",
+                  registered_at=_ts(1), event="committed")
+        store.add("decision_point", id="dp_apply", investigation_id="inv1",
+                  sequence=1, objective="apply prior knowledge",
+                  evidence_known=["ev_design"],
+                  uncertainty_summary="applicability assessment",
+                  eligible_actions={"status": "not_exposed"},
+                  selected_action={"status": "unknown"},
+                  selection_rationale="knowledge application, no intervention proposed",
+                  selection_policy="knowledge_application",
+                  selection_policy_version="1",
+                  created_at=_ts(2))
+        assert store.validate() == []
+
+    def test_unknown_eligible_actions_in_replay(self, store):
+        store.add("evidence", id="ev_design", investigation_id="inv1",
+                  kind="design_document", ref="sha256:abc",
+                  description="design", registered_by="agent",
+                  registered_at=_ts(1), event="committed")
+        store.add("decision_point", id="dp_apply", investigation_id="inv1",
+                  sequence=1, objective="apply prior knowledge",
+                  evidence_known=["ev_design"],
+                  uncertainty_summary="applicability assessment",
+                  eligible_actions={"status": "not_exposed"},
+                  selected_action={"status": "unknown"},
+                  selection_rationale="knowledge application",
+                  selection_policy="knowledge_application",
+                  selection_policy_version="1",
+                  created_at=_ts(1))
+        proj = store.decision_time_projection("dp_apply")
+        # The unknown marker should be preserved in the replay
+        assert len(proj["eligible_actions"]) == 1
+        assert proj["eligible_actions"][0] == {"status": "not_exposed"}
+
+
 class TestManifest:
     def test_manifest_counts_all_nine_types(self, store):
         m = store.manifest()

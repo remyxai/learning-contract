@@ -56,7 +56,9 @@ SCHEMAS = {
         "objective": (True, False),
         "evidence_known": (True, False),      # list of observation ids known at decision time
         "uncertainty_summary": (True, False),  # what remained unresolved at this moment
-        "eligible_actions": (True, False),     # list of intervention ids (all candidates)
+        "eligible_actions": (True, True),      # list of intervention ids, or UNKNOWN
+                                              # when alternatives were not formally proposed
+                                              # (e.g. knowledge-application decisions)
         "selected_action": (True, True),       # intervention id, or UNKNOWN if deferred/none
         "selection_rationale": (True, True),
         "selection_policy": (True, False),
