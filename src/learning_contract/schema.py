@@ -210,8 +210,7 @@ SCHEMAS = {
         "superseded_by": (False, False),   # evidence_validity id
         "invalidation_reason": (False, False),
     },
-    # Evidence registration (REMYX-429 amendment, 2026-12-22, LC-1c A2
-    # finding; refined in review round 11): an observation is a particular
+    # Evidence registration: an observation is a particular
     # KIND of evidence, not a synonym for evidence — real engineering
     # capture produces source documents, receipts, repo states and external
     # tool outputs that are not measurements.
@@ -275,8 +274,7 @@ REGISTRATION_EVENTS = (
     "committed",    # the design became binding (registered_at = lock moment)
 )
 
-# Round-19 campaign refinement: knowledge category and authority are
-# separate dimensions (REMYX-429 amendment).
+# Knowledge category and authority are separate dimensions.
 KNOWLEDGE_CATEGORIES = (
     "empirical",        # established through measurement
     "explanatory",      # plausible causal mechanism

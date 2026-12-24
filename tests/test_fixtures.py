@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""REMYX-429 conformance fixture checker.
+"""Conformance fixture checker.
 
 Validates schemas/v0.1/fixtures.json against contract_schema.validate_record
 plus the draft spec's proposed rules (instrument_claim_ref reference
