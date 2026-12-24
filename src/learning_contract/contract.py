@@ -266,27 +266,26 @@ class Contract:
                 continue
             evidence.append(rec)
         eligible = []
-        for iid in dp.get("eligible_actions", []):
-            iv = self.get("intervention", iid)
-            if iv is None:
-                eligible.append({"id": iid, "error": "dangling intervention reference"})
-            else:
-                iv_at_decision = dict(iv)
-                # Determine whether the intervention's outcome was genuinely
-                # known at decision time. Use outcome_available_at when present
-                # (the explicit availability timestamp); fall back to created_at
-                # only when the intervention was both proposed and completed in
-                # a single recorded act (the common case).
-                outcome_time = iv.get("outcome_available_at") or iv.get("created_at", "")
-                outcome_known = (outcome_time and outcome_time <= dp_time
-                                 and iv.get("execution_status") == "executed")
-                if not outcome_known:
-                    for field in ("actual_result", "actual_cost",
-                                  "execution_status"):
-                        val = iv_at_decision.get(field)
-                        if val is not None and not _is_unknown(val):
-                            iv_at_decision[field] = {"status": "not_yet"}
-                eligible.append(iv_at_decision)
+        actions = dp.get("eligible_actions", [])
+        if _is_unknown(actions):
+            eligible = [actions]  # preserve the unknown marker
+        else:
+            for iid in actions:
+                iv = self.get("intervention", iid)
+                if iv is None:
+                    eligible.append({"id": iid, "error": "dangling intervention reference"})
+                else:
+                    iv_at_decision = dict(iv)
+                    outcome_time = iv.get("outcome_available_at") or iv.get("created_at", "")
+                    outcome_known = (outcome_time and outcome_time <= dp_time
+                                     and iv.get("execution_status") == "executed")
+                    if not outcome_known:
+                        for field in ("actual_result", "actual_cost",
+                                      "execution_status"):
+                            val = iv_at_decision.get(field)
+                            if val is not None and not _is_unknown(val):
+                                iv_at_decision[field] = {"status": "not_yet"}
+                    eligible.append(iv_at_decision)
         return {
             "decision_point_id": decision_point_id,
             "objective": dp["objective"],

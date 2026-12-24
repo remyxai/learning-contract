@@ -28,10 +28,33 @@
     },
     "uncertainty_summary": {},
     "eligible_actions": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "not_exposed",
+                "not_applicable",
+                "not_yet",
+                "estimated"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "selected_action": {},
     "selection_rationale": {},

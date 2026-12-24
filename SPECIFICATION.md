@@ -40,7 +40,9 @@ Nine record types form the relational model. Each record carries a stable
 
 1. **Mandatory capture ≠ mandatory availability.** Fields that may be unknown
    carry an explicit `{"status": "unknown"}` marker — never fabricated, never
-   silently null.
+   silently null. This includes `eligible_actions` on decision points where
+   alternatives were not formally proposed (e.g. knowledge-application
+   decisions that assessed prior findings rather than selecting interventions).
 
 2. **Unexecuted interventions never acquire outcomes.** `actual_result` is
    UNKNOWN unless `execution_status == "executed"`.
@@ -75,7 +77,7 @@ References resolve according to the record type and field:
 |---|---|---|
 | `investigation_id` | External | Not within this contract's scope |
 | `evidence_known` | Observation OR Evidence | Decision-time evidence |
-| `eligible_actions` | Intervention | Candidates at decision time |
+| `eligible_actions` | Intervention | Candidates at decision time; may be UNKNOWN when alternatives were not formally proposed (e.g. knowledge-application decisions) |
 | `selected_action` | Intervention | May be UNKNOWN |
 | `evidence_ref` | Observation OR Evidence | Supporting evidence |
 | `source_evidence_refs` | Observation OR Evidence | Claim support |
