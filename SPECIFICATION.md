@@ -1,9 +1,8 @@
 # Learning Contract v0.1-alpha — Normative Specification
 
-**Status:** experimental internal alpha  
+**Status:** v0.1-alpha  
 **Record types:** 9  
-**Runtime dependencies:** none (stdlib-only reference implementation)  
-**Public release:** requires separate approval
+**Runtime dependencies:** none (stdlib-only reference implementation)
 
 ---
 

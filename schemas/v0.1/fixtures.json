@@ -270,7 +270,7 @@
   {
    "id": "F13_evidence_registration_source_document",
    "expectation": "valid",
-   "note": "REMYX-429 amendment: source registration \u2014 LC-1c A2 showed real capture produces gathers/receipts that are not measurements",
+   "note": "Source registration \u2014 real capture produces gathers, receipts and tool outputs that are not measurements",
    "record": {
     "record_type": "evidence",
     "id": "ev_gather_1",

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Learning contract v2 — capture, integrity, and replay.
+"""Learning Contract — capture, integrity, and replay.
 
 The smallest viable relational store: one JSONL file per record type plus a
 manifest, in a single directory. stdlib-only. Every operation validates
-against contract_schema.SCHEMAS and maintains the acceptance criteria from
-the LC-1b preregistration:
+against schema.SCHEMAS and maintains these acceptance criteria:
 
   referential integrity  -> validate() checks every reference resolves
   temporal integrity      -> decision_time_projection() uses only pre-decision observations
