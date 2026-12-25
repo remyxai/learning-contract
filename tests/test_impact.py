@@ -222,11 +222,11 @@ class TestImpactBasic:
             assert "obs_1" in item["path"]
 
     def test_cycle_guard(self, tmp_path):
-        """Source must not appear as its own dependent."""
+        """Actual cycle: obs → kc_a supersedes kc_b supersedes kc_a.
+        Source must not appear as its own dependent, and traversal
+        must terminate."""
         d = tmp_path / "store"
         d.mkdir()
-        # obs_1 → kc_1, and kc_1's supersedes points back to itself
-        # (artificial cycle scenario)
         _write_records(d, "observation", [{
             "id": "obs_cycle", "investigation_id": "inv_t",
             "intervention_id": "iv_nonexistent",
@@ -235,16 +235,23 @@ class TestImpactBasic:
             "provenance": "directly_observed",
             "created_at": "2026-01-01T00:00:00Z",
         }])
-        _write_records(d, "knowledge_claim", [{
-            "id": "kc_cycle", "version": "1",
-            "statement": "claim citing obs",
-            "knowledge_type": "scoped_finding",
-            "source_evidence_refs": ["obs_cycle"],
-            "derivation_method": "investigation",
-            "applicability_conditions": "t",
-            "exclusion_conditions": "n",
-            "adjudication_status": "unadjudicated",
-        }])
+        # Two claims forming a supersession cycle
+        _write_records(d, "knowledge_claim", [
+            {"id": "kc_a", "version": "1",
+             "statement": "claim A", "supersedes": "kc_b",
+             "knowledge_type": "scoped_finding",
+             "source_evidence_refs": ["obs_cycle"],
+             "derivation_method": "investigation",
+             "applicability_conditions": "t", "exclusion_conditions": "n",
+             "adjudication_status": "unadjudicated"},
+            {"id": "kc_b", "version": "1",
+             "statement": "claim B", "supersedes": "kc_a",
+             "knowledge_type": "scoped_finding",
+             "source_evidence_refs": ["obs_cycle"],
+             "derivation_method": "investigation",
+             "applicability_conditions": "t", "exclusion_conditions": "n",
+             "adjudication_status": "unadjudicated"},
+        ])
         acc = StoreAccessor(d)
         result = acc.impact("obs_cycle")
         all_ids = (
@@ -252,6 +259,10 @@ class TestImpactBasic:
             {item["record"]["id"] for item in result["transitive"]}
         )
         assert "obs_cycle" not in all_ids
+        # Both claims should be found (they form a cycle between
+        # themselves but both cite obs_cycle)
+        assert "kc_a" in all_ids
+        assert "kc_b" in all_ids
 
 
 class TestImpactCompleteness:
@@ -443,3 +454,158 @@ class TestGarakG4Impact:
     def test_complete_traversal(self, acc):
         result = acc.impact("lc_obs_inv_b64c658c224043a98acc_10")
         assert result["completeness"] == "complete"
+
+
+# ===================================================================
+# Regression: downstream traversal through decisions
+# ===================================================================
+
+class TestDownstreamTraversal:
+    """Decisions reached via knowledge_applications must be enqueued
+    for further traversal — their downstream interventions and
+    observations are also potentially affected."""
+
+    def test_application_only_path(self, tmp_path):
+        """obs → claim → application → decision → intervention → obs_downstream.
+        No evidence_known shortcut — decision reachable ONLY via application."""
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "observation", [{
+            "id": "obs_root", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "t", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        _write_records(d, "knowledge_claim", [{
+            "id": "kc_1", "version": "1", "statement": "finding",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": ["obs_root"],
+            "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }])
+        # Decision does NOT have obs_root in evidence_known
+        _write_records(d, "decision_point", [{
+            "id": "dp_downstream", "investigation_id": "inv_t",
+            "sequence": 1, "objective": "choose",
+            "evidence_known": [],  # NO direct evidence_known link
+            "uncertainty_summary": "none",
+            "eligible_actions": ["iv_downstream"],
+            "selected_action": "iv_downstream",
+            "selection_rationale": "based on kc_1",
+            "selection_policy": "manual",
+            "selection_policy_version": "1",
+            "created_at": "2026-01-02T00:00:00Z",
+        }])
+        _write_records(d, "knowledge_application", [{
+            "id": "ka_1",
+            "knowledge_claim_id": "kc_1",
+            "knowledge_claim_version": "1",
+            "target_decision_id": "dp_downstream",
+            "applicability_assessment": "applicable",
+            "applicability_rationale": "matches",
+            "action_influenced": "adopted",
+            "revalidation_required": "no",
+        }])
+        _write_records(d, "intervention", [{
+            "id": "iv_downstream", "investigation_id": "inv_t",
+            "name": "run downstream", "intended_purpose": "verify",
+            "fidelity": 2, "execution_status": "executed",
+            "execution_provenance": "directly_observed",
+            "decision_point_id": "dp_downstream",
+            "actual_result": {"returncode": 0},
+            "created_at": "2026-01-02T00:01:00Z",
+        }])
+        _write_records(d, "observation", [{
+            "id": "obs_downstream", "investigation_id": "inv_t",
+            "intervention_id": "iv_downstream",
+            "measured_property": "downstream_val", "value": "99",
+            "conditions": "t", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-02T00:02:00Z",
+        }])
+
+        acc = StoreAccessor(d)
+        result = acc.impact("obs_root")
+        all_ids = (
+            {item["record"]["id"] for item in result["direct"]} |
+            {item["record"]["id"] for item in result["transitive"]}
+        )
+        # The full chain must be traversed
+        assert "kc_1" in all_ids
+        assert "ka_1" in all_ids
+        # Decision reached only via application
+        decision_ids = {d["decision_id"]
+                        for d in result["affected_decisions"]}
+        assert "dp_downstream" in decision_ids
+        # Downstream work beyond the decision must also be found
+        assert "iv_downstream" in all_ids
+        assert "obs_downstream" in all_ids
+
+
+class TestCompletenessEdgeCases:
+
+    def test_unresolvable_refs_make_partial(self, tmp_path):
+        """Claims with unresolvable supporting refs → partial."""
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "observation", [{
+            "id": "obs_1", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "t", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        _write_records(d, "knowledge_claim", [{
+            "id": "kc_with_missing", "version": "1",
+            "statement": "claim with one good and one missing ref",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": ["obs_1", "obs_ghost"],
+            "derivation_method": "investigation",
+            "applicability_conditions": "t",
+            "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }])
+        acc = StoreAccessor(d)
+        result = acc.impact("obs_1")
+        assert result["completeness"] == "partial"
+        rs = result["remaining_support"]["kc_with_missing"]
+        assert "obs_ghost" in rs["unresolvable"]
+
+    def test_raw_duplicate_concealed_edges(self, tmp_path):
+        """Raw JSONL duplicates in the affected set → partial
+        (concealed edges may hide dependencies)."""
+        d = tmp_path / "store"
+        d.mkdir()
+        # Write obs_dup twice with different content
+        path = d / "observations.jsonl"
+        obs_base = {
+            "id": "obs_dup", "record_type": "observation",
+            "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val",
+            "conditions": "t", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+        with path.open("w") as f:
+            f.write(json.dumps({**obs_base, "value": "1"}) + "\n")
+            f.write(json.dumps({**obs_base, "value": "2"}) + "\n")
+        # A claim citing the duplicate observation
+        _write_records(d, "knowledge_claim", [{
+            "id": "kc_cites_dup", "version": "1",
+            "statement": "claim citing duplicated obs",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": ["obs_dup"],
+            "derivation_method": "investigation",
+            "applicability_conditions": "t",
+            "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }])
+        acc = StoreAccessor(d)
+        # obs_dup is ambiguous, so impact on obs_dup itself is partial
+        result = acc.impact("obs_dup")
+        assert result["completeness"] == "partial"

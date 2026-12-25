@@ -707,7 +707,10 @@ class StoreAccessor:
                                 "via_record": current_id,
                             })
 
-                    # 2. Decisions reached through knowledge_applications
+                    # 2. Decisions reached through knowledge_applications.
+                    #    Enqueue the decision for further traversal (its
+                    #    selected_action may reference interventions with
+                    #    downstream observations).
                     if dep_type == "knowledge_application":
                         target_dp = dep_rec.get("target_decision_id")
                         if target_dp and target_dp not in seen_decisions:
@@ -731,6 +734,15 @@ class StoreAccessor:
                                             "knowledge_claim_id"),
                                         "via_application": dep_id,
                                     })
+                                    # Continue traversal through the
+                                    # decision — its downstream work
+                                    # may also be affected.
+                                    if target_dp not in visited:
+                                        visited.add(target_dp)
+                                        affected_ids.add(target_dp)
+                                        queue.append((
+                                            target_dp, depth + 2,
+                                            dep_path + [dep_id]))
 
                     # Continue BFS.
                     queue.append((dep_id, depth + 1, dep_path))
@@ -762,7 +774,31 @@ class StoreAccessor:
                 "unresolvable": unresolvable,
             }
 
-        completeness = "partial" if excluded else "complete"
+        # Completeness: conservative — partial if anything prevented
+        # full traversal or complete reference resolution.
+        has_unresolvable_refs = any(
+            rs.get("unresolvable")
+            for rs in remaining_support.values()
+        )
+        # Raw JSONL duplicates may conceal dependency edges: the loader
+        # overwrites earlier records, so references from overwritten
+        # records are not indexed.
+        has_concealed_edges = any(
+            rid in affected_ids
+            for _, _, rid in self._raw_duplicates
+        )
+        if excluded or has_unresolvable_refs or has_concealed_edges:
+            completeness = "partial"
+            if has_unresolvable_refs:
+                excluded.append({
+                    "id": "_aggregate",
+                    "reason": "unresolvable_supporting_references"})
+            if has_concealed_edges:
+                excluded.append({
+                    "id": "_aggregate",
+                    "reason": "raw_duplicates_may_conceal_edges"})
+        else:
+            completeness = "complete"
 
         return {
             "source": source_rec,
