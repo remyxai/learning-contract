@@ -135,9 +135,9 @@ class TestMCPIntegration:
         async def check(session):
             result = await session.call_tool(
                 "lc_resolve", {"record_id": "kc_conflict"})
-            data = json.loads(result.content[0].text)
-            assert "error" in data
+            # FastMCP wraps the error message; isError is set at protocol level
             assert result.isError is True
+            assert "conflict" in result.content[0].text.lower()
         await _run_session([str(a), str(b)], check)
 
     @pytest.mark.asyncio

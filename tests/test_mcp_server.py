@@ -147,11 +147,13 @@ class TestServerSafeguards:
         assert json.loads(result)["ok"] is True
 
     def test_invalid_max_response_size(self):
-        from learning_contract.mcp_server import create_server
-        with pytest.raises(ValueError, match="positive"):
+        from learning_contract.mcp_server import create_server, MIN_RESPONSE_SIZE
+        with pytest.raises(ValueError, match=str(MIN_RESPONSE_SIZE)):
             create_server([Path("/tmp")], max_response_size=0)
-        with pytest.raises(ValueError, match="positive"):
+        with pytest.raises(ValueError, match=str(MIN_RESPONSE_SIZE)):
             create_server([Path("/tmp")], max_response_size=-1)
+        with pytest.raises(ValueError, match=str(MIN_RESPONSE_SIZE)):
+            create_server([Path("/tmp")], max_response_size=100)
 
     def test_symlink_escape_in_store_file(self, tmp_path):
         """Symlinked JSONL file escaping the store root is rejected."""
