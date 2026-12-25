@@ -576,36 +576,50 @@ class TestCompletenessEdgeCases:
         assert "obs_ghost" in rs["unresolvable"]
 
     def test_raw_duplicate_concealed_edges(self, tmp_path):
-        """Raw JSONL duplicates in the affected set → partial
-        (concealed edges may hide dependencies)."""
+        """Raw JSONL duplicates → partial even when the duplicate record
+        is not in the affected set.  An overwritten claim may have
+        referenced the queried observation, but its surviving entry
+        does not — the dependency is invisible to the accessor."""
         d = tmp_path / "store"
         d.mkdir()
-        # Write obs_dup twice with different content
-        path = d / "observations.jsonl"
-        obs_base = {
-            "id": "obs_dup", "record_type": "observation",
-            "investigation_id": "inv_t",
+        _write_records(d, "observation", [{
+            "id": "obs_target", "investigation_id": "inv_t",
             "intervention_id": "iv_nonexistent",
-            "measured_property": "val",
+            "measured_property": "val", "value": "1",
             "conditions": "t", "instrument": "tool",
             "provenance": "directly_observed",
             "created_at": "2026-01-01T00:00:00Z",
+        }])
+        # Write a claim twice: first entry cites obs_target,
+        # second entry (which overwrites) cites something else.
+        path = d / "knowledge_claims.jsonl"
+        kc_base = {
+            "id": "kc_overwritten", "record_type": "knowledge_claim",
+            "version": "1", "knowledge_type": "scoped_finding",
+            "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
         }
         with path.open("w") as f:
-            f.write(json.dumps({**obs_base, "value": "1"}) + "\n")
-            f.write(json.dumps({**obs_base, "value": "2"}) + "\n")
-        # A claim citing the duplicate observation
-        _write_records(d, "knowledge_claim", [{
-            "id": "kc_cites_dup", "version": "1",
-            "statement": "claim citing duplicated obs",
-            "knowledge_type": "scoped_finding",
-            "source_evidence_refs": ["obs_dup"],
-            "derivation_method": "investigation",
-            "applicability_conditions": "t",
-            "exclusion_conditions": "n",
-            "adjudication_status": "unadjudicated",
-        }])
+            # Original: cites obs_target (this gets overwritten)
+            f.write(json.dumps({
+                **kc_base,
+                "statement": "original citing obs_target",
+                "source_evidence_refs": ["obs_target"],
+            }) + "\n")
+            # Surviving: cites something else
+            f.write(json.dumps({
+                **kc_base,
+                "statement": "overwrite citing different ref",
+                "source_evidence_refs": ["obs_other"],
+            }) + "\n")
+
         acc = StoreAccessor(d)
-        # obs_dup is ambiguous, so impact on obs_dup itself is partial
-        result = acc.impact("obs_dup")
+        result = acc.impact("obs_target")
+        # The surviving claim does NOT cite obs_target, so it won't
+        # appear in direct dependents — but the overwritten entry did.
+        # The accessor cannot know this, so it must report partial.
         assert result["completeness"] == "partial"
+        concealed = [e for e in result["excluded"]
+                     if "conceal" in e.get("reason", "")]
+        assert len(concealed) >= 1

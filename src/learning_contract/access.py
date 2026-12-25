@@ -780,13 +780,12 @@ class StoreAccessor:
             rs.get("unresolvable")
             for rs in remaining_support.values()
         )
-        # Raw JSONL duplicates may conceal dependency edges: the loader
-        # overwrites earlier records, so references from overwritten
-        # records are not indexed.
-        has_concealed_edges = any(
-            rid in affected_ids
-            for _, _, rid in self._raw_duplicates
-        )
+        # Raw JSONL duplicates may conceal dependency edges: an
+        # overwritten record may have referenced different targets than
+        # the surviving entry, preventing affected records from being
+        # discovered.  Conservative: partial whenever duplicates exist
+        # in any loaded store.
+        has_concealed_edges = len(self._raw_duplicates) > 0
         if excluded or has_unresolvable_refs or has_concealed_edges:
             completeness = "partial"
             if has_unresolvable_refs:
