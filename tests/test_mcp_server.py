@@ -128,6 +128,47 @@ class TestDispatch:
             _dispatch(acc, "nonexistent_tool", {})
 
 
+class TestServerSafeguards:
+
+    def test_bounded_json_valid(self):
+        """Oversized responses return valid JSON, not truncated."""
+        from learning_contract.mcp_server import _bounded_json
+        big = {"data": "x" * 1000}
+        result = _bounded_json(big, max_size=50)
+        # Must parse as valid JSON.
+        parsed = json.loads(result)
+        assert parsed["error"] == "response_too_large"
+        assert parsed["max_size"] == 50
+
+    def test_bounded_json_passthrough(self):
+        from learning_contract.mcp_server import _bounded_json
+        small = {"ok": True}
+        result = _bounded_json(small, max_size=10000)
+        assert json.loads(result)["ok"] is True
+
+    def test_invalid_max_response_size(self):
+        from learning_contract.mcp_server import create_server
+        with pytest.raises(ValueError, match="positive"):
+            create_server([Path("/tmp")], max_response_size=0)
+        with pytest.raises(ValueError, match="positive"):
+            create_server([Path("/tmp")], max_response_size=-1)
+
+    def test_symlink_escape_in_store_file(self, tmp_path):
+        """Symlinked JSONL file escaping the store root is rejected."""
+        from learning_contract.mcp_server import _validate_store_roots
+        store = tmp_path / "store"
+        store.mkdir()
+        # Write a legit file
+        (store / "knowledge_claims.jsonl").write_text("")
+        # Create a symlink escaping the store
+        outside = tmp_path / "outside.jsonl"
+        outside.write_text('{"id": "escaped"}')
+        link = store / "observations.jsonl"
+        link.symlink_to(outside)
+        with pytest.raises(ValueError, match="symlink escape"):
+            _validate_store_roots([store])
+
+
 # Campaign acceptance: MCP dispatch against real fixtures
 
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"

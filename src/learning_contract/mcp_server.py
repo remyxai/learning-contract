@@ -44,36 +44,47 @@ def _serialize(obj):
 
 
 def _validate_store_roots(directories: list[Path]) -> list[Path]:
-    """Resolve store paths and reject symlinks escaping their parent."""
+    """Resolve store paths and reject symlinks escaping their parent.
+    Also validates that individual JSONL files don't escape the store root."""
     validated = []
     for d in directories:
         d = Path(d)
         resolved = d.resolve()
         if not resolved.is_dir():
             raise ValueError(f"not a directory: {d}")
-        # Reject if the resolved path is a symlink pointing outside
-        # its stated parent (defense against symlink escape).
+        # Reject directory-level symlink escape.
         if d.is_symlink():
             parent = d.parent.resolve()
             if not resolved.is_relative_to(parent):
                 raise ValueError(
                     f"symlink escape: {d} resolves to {resolved}, "
                     f"outside {parent}")
+        # Check individual JSONL files within the store.
+        for f in resolved.iterdir():
+            if f.is_symlink():
+                f_resolved = f.resolve()
+                if not f_resolved.is_relative_to(resolved):
+                    raise ValueError(
+                        f"symlink escape: {f.name} in {d} resolves to "
+                        f"{f_resolved}, outside {resolved}")
         validated.append(resolved)
     return validated
 
 
-def _truncate_response(text: str, max_size: int) -> str:
-    """Truncate a response with a diagnostic if it exceeds max_size."""
+def _bounded_json(result, max_size: int) -> str:
+    """Serialize result to bounded JSON.  If the full serialization
+    exceeds max_size, return a valid JSON diagnostic instead of
+    truncated JSON."""
+    text = json.dumps(result, indent=2, default=_serialize)
     if len(text) <= max_size:
         return text
-    truncated = text[:max_size]
-    diagnostic = json.dumps({
-        "warning": "response_truncated",
+    # Return a valid, bounded diagnostic — not truncated JSON.
+    return json.dumps({
+        "error": "response_too_large",
         "original_size": len(text),
         "max_size": max_size,
+        "hint": "Use more specific criteria to reduce result size",
     })
-    return truncated + "\n" + diagnostic
 
 
 def create_server(directories: list[Path], *,
@@ -83,9 +94,13 @@ def create_server(directories: list[Path], *,
 
     Requires the ``mcp`` package (optional dependency).
     """
+    if max_response_size <= 0:
+        raise ValueError(
+            f"max_response_size must be positive, got {max_response_size}")
+
     try:
         from mcp.server import Server
-        from mcp.types import Tool, TextContent
+        from mcp.types import Tool, TextContent, CallToolResult
     except ImportError:
         raise ImportError(
             "MCP adapter requires the 'mcp' package: "
@@ -194,20 +209,16 @@ def create_server(directories: list[Path], *,
     async def call_tool(name: str, arguments: dict):
         try:
             result = _dispatch(accessor, name, arguments)
-            text = json.dumps(result, indent=2, default=_serialize)
-            text = _truncate_response(text, max_response_size)
+            text = _bounded_json(result, max_response_size)
             return [TextContent(type="text", text=text)]
         except ConflictError as e:
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "conflict", "detail": str(e)}),
-                isError=True)]
+            error_text = json.dumps(
+                {"error": "conflict", "detail": str(e)})
+            raise Exception(error_text)
         except Exception as e:
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": type(e).__name__,
-                                 "detail": str(e)}),
-                isError=True)]
+            error_text = json.dumps(
+                {"error": type(e).__name__, "detail": str(e)})
+            raise Exception(error_text)
 
     return server
 

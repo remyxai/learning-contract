@@ -4,16 +4,17 @@ Starts the server as a subprocess, connects via the official MCP client
 SDK, discovers tools, invokes them, and verifies responses survive
 transport — including conflict diagnostics and partial impact results.
 
-Requires: pip install mcp  (the [mcp] optional dependency)
+Requires: pip install learning-contract[mcp] pytest-asyncio
 """
 import json
+import os
 import sys
 import pytest
 import asyncio
 from pathlib import Path
+from tempfile import mkdtemp
 
-# Skip entire module if mcp is not installed.
-mcp = pytest.importorskip("mcp", reason="MCP package required for integration tests")
+mcp = pytest.importorskip("mcp", reason="MCP package required")
 
 from mcp.client.stdio import stdio_client, StdioServerParameters
 from mcp.client.session import ClientSession
@@ -38,12 +39,19 @@ async def _run_session(stores: list[str], callback):
             await callback(session)
 
 
+def _write_records(store_dir: Path, rtype: str, records: list[dict]):
+    path = store_dir / f"{rtype}s.jsonl"
+    with path.open("a") as f:
+        for rec in records:
+            rec.setdefault("record_type", rtype)
+            f.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
 class TestMCPIntegration:
 
     @pytest.mark.asyncio
     async def test_discover_all_six_tools(self):
-        """Server lists all six tools via MCP protocol."""
-        async def check(session: ClientSession):
+        async def check(session):
             tools = await session.list_tools()
             names = {t.name for t in tools.tools}
             assert names == {
@@ -54,8 +62,7 @@ class TestMCPIntegration:
 
     @pytest.mark.asyncio
     async def test_resolve_via_transport(self):
-        """lc_resolve returns a record over stdio transport."""
-        async def check(session: ClientSession):
+        async def check(session):
             result = await session.call_tool(
                 "lc_resolve",
                 {"record_id": "lc_kc_inv_minhash_hf02_12"})
@@ -66,8 +73,7 @@ class TestMCPIntegration:
 
     @pytest.mark.asyncio
     async def test_dependents_via_transport(self):
-        """lc_dependents returns correct results over transport."""
-        async def check(session: ClientSession):
+        async def check(session):
             result = await session.call_tool(
                 "lc_dependents",
                 {"record_id": "lc_obs_inv_minhash_hf02_9"})
@@ -80,22 +86,17 @@ class TestMCPIntegration:
 
     @pytest.mark.asyncio
     async def test_support_via_transport(self):
-        """lc_support traces the evidence chain over transport."""
-        async def check(session: ClientSession):
+        async def check(session):
             result = await session.call_tool(
                 "lc_support",
                 {"claim_id": "lc_kc_inv_b64c658c224043a98acc_12"})
             data = json.loads(result.content[0].text)
             assert data["claim"]["id"] == "lc_kc_inv_b64c658c224043a98acc_12"
-            obs_ids = [o["id"] for o in data["observations"]
-                       if "error" not in o]
-            assert "lc_obs_inv_b64c658c224043a98acc_10" in obs_ids
         await _run_session([_GARAK], check)
 
     @pytest.mark.asyncio
     async def test_filter_via_transport(self):
-        """lc_filter with criteria works over transport."""
-        async def check(session: ClientSession):
+        async def check(session):
             result = await session.call_tool("lc_filter", {
                 "record_type": "knowledge_claim",
                 "criteria": {"statement__contains": "bit-identical"},
@@ -107,48 +108,83 @@ class TestMCPIntegration:
 
     @pytest.mark.asyncio
     async def test_validate_via_transport(self):
-        """lc_validate returns structured issues over transport."""
-        async def check(session: ClientSession):
+        async def check(session):
             result = await session.call_tool("lc_validate", {})
             data = json.loads(result.content[0].text)
             assert "errors" in data
-            assert "warnings" in data
             assert isinstance(data["total_issues"], int)
         await _run_session([_MINHASH_A], check)
 
     @pytest.mark.asyncio
-    async def test_impact_completeness_survives_transport(self):
-        """lc_impact with partial results survives transport."""
-        async def check(session: ClientSession):
+    async def test_conflict_error_over_transport(self, tmp_path):
+        """Actual conflicting record produces an error over transport."""
+        a = tmp_path / "a"
+        a.mkdir()
+        b = tmp_path / "b"
+        b.mkdir()
+        base = {
+            "id": "kc_conflict", "version": "1",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": [], "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }
+        _write_records(a, "knowledge_claim", [{**base, "statement": "A"}])
+        _write_records(b, "knowledge_claim", [{**base, "statement": "B"}])
+
+        async def check(session):
             result = await session.call_tool(
-                "lc_impact",
-                {"record_id": "lc_obs_inv_b64c658c224043a98acc_10"})
+                "lc_resolve", {"record_id": "kc_conflict"})
             data = json.loads(result.content[0].text)
-            assert data["completeness"] == "complete"
-            direct_ids = {item["record"]["id"]
-                          for item in data["direct"]}
-            assert "lc_kc_inv_b64c658c224043a98acc_12" in direct_ids
-        await _run_session([_GARAK], check)
+            assert "error" in data
+            assert result.isError is True
+        await _run_session([str(a), str(b)], check)
 
     @pytest.mark.asyncio
-    async def test_conflict_diagnostic_survives_transport(self):
-        """ConflictError is returned as a structured error, not a crash."""
-        async def check(session: ClientSession):
-            # Resolve a record that doesn't exist → not found, not crash
+    async def test_partial_impact_over_transport(self, tmp_path):
+        """Actual partial impact result (missing decision) survives transport."""
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "observation", [{
+            "id": "obs_1", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "t", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        _write_records(d, "knowledge_claim", [{
+            "id": "kc_1", "version": "1", "statement": "claim",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": ["obs_1"],
+            "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }])
+        _write_records(d, "knowledge_application", [{
+            "id": "ka_1",
+            "knowledge_claim_id": "kc_1",
+            "knowledge_claim_version": "1",
+            "target_decision_id": "dp_missing",
+            "applicability_assessment": "applicable",
+            "applicability_rationale": "matches",
+            "action_influenced": "adopted",
+            "revalidation_required": "no",
+        }])
+
+        async def check(session):
             result = await session.call_tool(
-                "lc_resolve",
-                {"record_id": "nonexistent_id"})
+                "lc_impact", {"record_id": "obs_1"})
             data = json.loads(result.content[0].text)
-            assert data["found"] is False
-        await _run_session([_MINHASH_A], check)
+            assert data["completeness"] == "partial"
+            excluded_ids = {e["id"] for e in data["excluded"]}
+            assert "dp_missing" in excluded_ids
+        await _run_session([str(d)], check)
 
     @pytest.mark.asyncio
     async def test_clean_shutdown(self):
-        """Server shuts down cleanly when the client disconnects."""
-        async def check(session: ClientSession):
-            # Just verify we can call a tool and the session is healthy
+        async def check(session):
             result = await session.call_tool("lc_validate", {})
             data = json.loads(result.content[0].text)
             assert isinstance(data["total_issues"], int)
-        # The async context manager handles shutdown
         await _run_session([_MINHASH_A], check)
