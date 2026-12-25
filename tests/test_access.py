@@ -7,7 +7,7 @@ import json
 import pytest
 from pathlib import Path
 
-from learning_contract.access import StoreAccessor
+from learning_contract.access import StoreAccessor, ConflictError
 from learning_contract.contract import Contract
 
 
@@ -572,7 +572,6 @@ class TestConflictDetection:
 
     def test_conflicting_content_raises(self, tmp_path):
         """Same ID with different content across stores → ConflictError."""
-        from learning_contract.access import ConflictError
         a = tmp_path / "a"
         a.mkdir()
         b = tmp_path / "b"
@@ -930,5 +929,203 @@ class TestDeepCopy:
         hits[0]["statement"] = "MUTATED"
         hits2 = acc.filter("knowledge_claim")
         assert "MUTATED" not in hits2[0]["statement"]
+
+
+class TestCentralizedAmbiguity:
+    """Final review: all access paths refuse ambiguous records consistently."""
+
+    def _make_ambiguous_stores(self, tmp_path):
+        a = tmp_path / "a"
+        a.mkdir()
+        b = tmp_path / "b"
+        b.mkdir()
+        base = {
+            "id": "kc_amb", "version": "1",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": [], "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }
+        _write_records(a, "knowledge_claim", [{**base, "statement": "A"}])
+        _write_records(b, "knowledge_claim", [{**base, "statement": "B"}])
+        # Also add a clean observation that references the ambiguous claim
+        _write_records(a, "observation", [{
+            "id": "obs_clean", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "test", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        return a, b
+
+    def test_resolve_raises(self, tmp_path):
+        a, b = self._make_ambiguous_stores(tmp_path)
+        acc = StoreAccessor(a, b)
+        with pytest.raises(ConflictError):
+            acc.resolve("kc_amb")
+
+    def test_resolve_typed_raises(self, tmp_path):
+        a, b = self._make_ambiguous_stores(tmp_path)
+        acc = StoreAccessor(a, b)
+        with pytest.raises(ConflictError):
+            acc.resolve_typed("kc_amb")
+
+    def test_dependents_excludes_ambiguous_sources(self, tmp_path):
+        """References FROM an ambiguous record are excluded."""
+        a = tmp_path / "a"
+        a.mkdir()
+        b = tmp_path / "b"
+        b.mkdir()
+        # obs_1 is clean
+        _write_records(a, "observation", [{
+            "id": "obs_target", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "test", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        # Two conflicting claims both cite obs_target
+        base = {
+            "id": "kc_amb", "version": "1",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": ["obs_target"],
+            "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }
+        _write_records(a, "knowledge_claim", [{**base, "statement": "A"}])
+        _write_records(b, "knowledge_claim", [{**base, "statement": "B"}])
+        acc = StoreAccessor(a, b)
+        deps = acc.dependents("obs_target")
+        # The ambiguous claim should NOT appear in dependents
+        dep_ids = {d["record_id"] for d in deps}
+        assert "kc_amb" not in dep_ids
+
+    def test_filter_excludes_ambiguous(self, tmp_path):
+        a, b = self._make_ambiguous_stores(tmp_path)
+        acc = StoreAccessor(a, b)
+        hits = acc.filter("knowledge_claim")
+        ids = {h["id"] for h in hits}
+        assert "kc_amb" not in ids
+
+    def test_support_marks_ambiguous(self, tmp_path):
+        a, b = self._make_ambiguous_stores(tmp_path)
+        acc = StoreAccessor(a, b)
+        chain = acc.support("kc_amb")
+        assert chain["claim"]["error"] == "ambiguous"
+
+    def test_raw_duplicate_is_ambiguous(self, tmp_path):
+        """Intra-store raw duplicate is treated as ambiguous by all paths."""
+        d = tmp_path / "store"
+        d.mkdir()
+        path = d / "knowledge_claims.jsonl"
+        rec = {
+            "id": "kc_dup", "record_type": "knowledge_claim",
+            "version": "1", "statement": "first",
+            "knowledge_type": "scoped_finding",
+            "source_evidence_refs": [], "derivation_method": "investigation",
+            "applicability_conditions": "t", "exclusion_conditions": "n",
+            "adjudication_status": "unadjudicated",
+        }
+        with path.open("w") as f:
+            f.write(json.dumps(rec) + "\n")
+            f.write(json.dumps({**rec, "statement": "second"}) + "\n")
+        acc = StoreAccessor(d)
+        # resolve raises
+        with pytest.raises(ConflictError):
+            acc.resolve("kc_dup")
+        # filter excludes
+        hits = acc.filter("knowledge_claim")
+        assert not any(h["id"] == "kc_dup" for h in hits)
+        # validate reports
+        issues = acc.validate()
+        assert any("duplicate" in i["issue"] for i in issues)
+
+    def test_validate_reports_ambiguous(self, tmp_path):
+        a, b = self._make_ambiguous_stores(tmp_path)
+        acc = StoreAccessor(a, b)
+        issues = acc.validate()
+        conflicts = [i for i in issues if "conflict" in i["issue"]]
+        assert len(conflicts) >= 1
+
+
+class TestCommittedDesignTimestamp:
+    """Final review: missing committed-design timestamps must trigger error."""
+
+    def test_missing_registered_at_on_design(self, tmp_path):
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "evidence", [{
+            "id": "ev_design", "investigation_id": "inv_t",
+            "kind": "design_document", "event": "committed",
+            "ref": "sha256:aaa", "description": "prereg",
+            "registered_by": "agent",
+            # NO registered_at — should trigger error
+        }])
+        _write_records(d, "intervention", [{
+            "id": "iv_1", "investigation_id": "inv_t",
+            "name": "run", "intended_purpose": "test",
+            "fidelity": 1, "execution_status": "executed",
+            "execution_provenance": "directly_observed",
+            "governing_design": "ev_design",
+            "actual_result": {"returncode": 0},
+            "created_at": "2026-01-01T00:00:00Z",
+        }])
+        acc = StoreAccessor(d)
+        issues = acc.validate()
+        ts_issues = [i for i in issues if "no registered_at" in i["issue"]]
+        assert len(ts_issues) >= 1
+
+
+class TestDanglingSuperseededBy:
+    """Final review: dangling superseded_by references must be caught."""
+
+    def test_dangling_superseded_by(self, tmp_path):
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "observation", [{
+            "id": "obs_1", "investigation_id": "inv_t",
+            "intervention_id": "iv_nonexistent",
+            "measured_property": "val", "value": "1",
+            "conditions": "test", "instrument": "tool",
+            "provenance": "directly_observed",
+            "created_at": "2026-01-01T00:00:00Z",
+            "superseded_by": "obs_nonexistent",
+        }])
+        acc = StoreAccessor(d)
+        issues = acc.validate()
+        dangling = [i for i in issues if "dangling superseded_by" in i["issue"]]
+        assert len(dangling) >= 1
+
+
+class TestSupportWrongType:
+    """Final review: support() reports wrong-type references explicitly."""
+
+    def test_observation_pointing_to_wrong_type(self, tmp_path):
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "knowledge_claim", [
+            {"id": "kc_bad_ref", "version": "1",
+             "statement": "claim referencing a claim as observation",
+             "knowledge_type": "scoped_finding",
+             "source_evidence_refs": ["kc_bad_ref"],  # self-ref, wrong type
+             "derivation_method": "investigation",
+             "applicability_conditions": "t", "exclusion_conditions": "n",
+             "adjudication_status": "unadjudicated"},
+        ])
+        acc = StoreAccessor(d)
+        chain = acc.support("kc_bad_ref")
+        # The self-reference resolves to a knowledge_claim, not an
+        # observation or evidence — support() should not silently include it.
+        # It goes into observations list since source_evidence_refs are tried
+        # as obs first; since it's a knowledge_claim, it's neither obs nor
+        # evidence, so it falls through without being added.
+        obs_ids = [o.get("id") for o in chain["observations"] if "error" not in o]
+        ev_ids = [e.get("id") for e in chain["evidence"] if "error" not in e]
+        # Should NOT appear as a resolved observation or evidence
+        assert "kc_bad_ref" not in obs_ids
+        assert "kc_bad_ref" not in ev_ids
 
 

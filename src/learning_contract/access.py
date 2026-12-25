@@ -4,6 +4,21 @@ Five deterministic primitives for knowledge maintenance — no model calls,
 no network access, no write operations.  Motivated by the MinHash R4 and
 Garak G0/G3/G4 campaign findings (REMYX-430).
 
+Ambiguity policy
+~~~~~~~~~~~~~~~~
+A record ID is **ambiguous** if it has conflicting content across stores
+or duplicated entries within a single JSONL file.  All five operations
+refuse to silently return ambiguous records:
+
+- ``resolve()`` raises ``ConflictError``.
+- ``dependents()`` excludes references originating from ambiguous sources.
+- ``support()`` marks ambiguous records with ``{error: "ambiguous"}``.
+- ``filter()`` excludes ambiguous records.
+- ``validate()`` reports all ambiguities as errors.
+
+Identical cross-store copies (same content) are acceptable and deduplicate
+silently.  Conservative refusal is preferred over silent selection.
+
 Usage::
 
     from learning_contract.access import StoreAccessor
@@ -25,184 +40,136 @@ from typing import Optional
 from .contract import Contract, _is_unknown
 from .schema import RECORD_TYPES, SCHEMAS, validate_record
 
-# ---------------------------------------------------------------------------
-# Reference specification: maps (record_type, field) → what the field points
-# at.  Imported from Contract.REFERENCE_SPEC so the reverse index stays in
-# sync automatically.
-# ---------------------------------------------------------------------------
 _REFERENCE_SPEC = Contract.REFERENCE_SPEC
 
-# Provenance classes.  An observation with a weaker provenance than its
-# parent intervention is a potential data-quality concern — but NOT
-# necessarily a defect.  A system may directly execute an experiment while
-# recording a separate observation supplied by a human reviewer.  The
-# warning identifies a *potential* issue for inspection, not a confirmed
-# inconsistency.
 _PROVENANCE_RANK = {
     "directly_observed": 3,
     "tool_attested": 2,
     "actor_reported": 1,
 }
 
-# Target-type expectations for reference validation, derived from
-# Contract.REFERENCE_SPEC.  Used by validate() to enforce typed
-# referential integrity (not just existence).
 _TARGET_TYPES = {
     "observation_or_evidence": ("observation", "evidence"),
     "intervention": ("intervention",),
     "decision_point": ("decision_point",),
     "knowledge_claim": ("knowledge_claim",),
     "evidence": ("evidence",),
-    "committed_evidence": ("evidence",),  # + kind/event/temporal checks
-    "typed_subject": None,  # resolved dynamically from subject_type
+    "committed_evidence": ("evidence",),
+    "typed_subject": None,
 }
 
 
 class ConflictError(Exception):
-    """Raised when the same record ID appears in multiple stores with
-    different content and no explicit resolution was requested."""
+    """Raised when an ambiguous record is accessed without resolution."""
 
 
 class StoreAccessor:
-    """Read-only access to one or more Learning Contract stores.
-
-    All operations are deterministic, pure functions over in-memory records.
-    """
+    """Read-only access to one or more Learning Contract stores."""
 
     def __init__(self, *directories: Path):
         if not directories:
             raise ValueError("at least one store directory required")
         self._stores: list[tuple[Path, Contract]] = []
-        # {record_id: (record_dict, store_path, record_type)}
         self._records: dict[str, tuple[dict, Path, str]] = {}
-        # {record_id: [(record_dict, store_path, record_type), ...]}
-        # for conflict detection — tracks ALL occurrences
         self._all_occurrences: dict[str, list[tuple[dict, Path, str]]] = {}
-        # Set of IDs known to have conflicting content across stores.
-        self._conflicting_ids: set[str] = set()
-        # reverse index: {target_id: [(source_id, source_type, field)]}
         self._reverse: dict[str, list[tuple[str, str, str]]] = {}
-        # Supersession: {superseded_id: superseding_id} built from
-        # `supersedes` on knowledge_claim and `superseded_by` on other types.
         self._superseded_by: dict[str, str] = {}
-        # Duplicate raw JSONL entries within a single store
-        self._intra_store_duplicates: list[tuple[Path, str, str]] = []
+
+        # Central ambiguity set: IDs that no access path will silently return.
+        self._ambiguous_ids: set[str] = set()
+        # Raw JSONL duplicates (for validate reporting).
+        self._raw_duplicates: list[tuple[Path, str, str]] = []
 
         for d in directories:
             d = Path(d)
             store = Contract(d)
             self._stores.append((d, store))
-            self._scan_for_raw_duplicates(d)
+            self._scan_raw_duplicates(d)
             for rtype in RECORD_TYPES:
                 for rec in store.all(rtype):
                     rid = rec["id"]
-                    entry = (rec, d, rtype)
-                    # Track all occurrences for conflict detection.
-                    self._all_occurrences.setdefault(rid, []).append(entry)
-                    # First occurrence wins for the primary index.
+                    self._all_occurrences.setdefault(rid, []).append(
+                        (rec, d, rtype))
                     if rid not in self._records:
-                        self._records[rid] = entry
-                    # Build reverse index from every store.
-                    self._index_refs(rec, rtype, d)
-                    # Build supersession map.
-                    self._track_supersession(rec, rtype)
+                        self._records[rid] = (rec, d, rtype)
+                    self._index_refs(rec, rtype)
+                    self._track_supersession(rec)
 
-        # Pre-compute conflict set so all operations can check cheaply.
-        self._build_conflict_set()
+        self._build_ambiguity_set()
 
-    def _build_conflict_set(self) -> None:
-        """Identify record IDs with conflicting content across stores."""
-        for rid, occs in self._all_occurrences.items():
-            if len(occs) <= 1:
-                continue
-            canonical = json.dumps(occs[0][0], sort_keys=True)
-            for rec, _path, _rtype in occs[1:]:
-                if json.dumps(rec, sort_keys=True) != canonical:
-                    self._conflicting_ids.add(rid)
-                    break
-
-    def _scan_for_raw_duplicates(self, store_dir: Path) -> None:
-        """Detect duplicate IDs within a single JSONL file.
-
-        Contract._load() silently overwrites earlier entries with later
-        ones sharing the same ID.  We scan the raw files to detect this.
-        """
+    # ------------------------------------------------------------------
+    # Init helpers
+    # ------------------------------------------------------------------
+    def _scan_raw_duplicates(self, store_dir: Path) -> None:
         for rtype in RECORD_TYPES:
             path = store_dir / f"{rtype}s.jsonl"
             if not path.exists():
                 continue
-            seen_ids: dict[str, int] = {}
-            for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            seen: set[str] = set()
+            for line in path.read_text().splitlines():
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    rec = json.loads(line)
+                    rid = json.loads(line).get("id", "")
                 except json.JSONDecodeError:
                     continue
-                rid = rec.get("id", "")
-                if rid in seen_ids:
-                    self._intra_store_duplicates.append(
-                        (store_dir, rtype, rid))
-                seen_ids[rid] = lineno
+                if rid in seen:
+                    self._raw_duplicates.append((store_dir, rtype, rid))
+                    self._ambiguous_ids.add(rid)
+                seen.add(rid)
 
-    def _track_supersession(self, rec: dict, rtype: str) -> None:
-        """Build the supersession map from both directions.
+    def _build_ambiguity_set(self) -> None:
+        for rid, occs in self._all_occurrences.items():
+            if len(occs) <= 1:
+                continue
+            canonical = json.dumps(occs[0][0], sort_keys=True)
+            for rec, _p, _t in occs[1:]:
+                if json.dumps(rec, sort_keys=True) != canonical:
+                    self._ambiguous_ids.add(rid)
+                    break
 
-        knowledge_claim uses ``supersedes`` (new claim points back).
-        observation, evidence_validity, evidence use ``superseded_by``
-        (old record points forward).
-        """
+    def _track_supersession(self, rec: dict) -> None:
         rid = rec["id"]
-        # Forward: "supersedes" means THIS record supersedes the target.
         sup = rec.get("supersedes")
         if sup and isinstance(sup, str) and not _is_unknown(sup):
             self._superseded_by[sup] = rid
-        # Backward: "superseded_by" means THIS record is superseded by target.
         sb = rec.get("superseded_by")
         if sb and isinstance(sb, str) and not _is_unknown(sb):
             self._superseded_by[rid] = sb
 
-    # ------------------------------------------------------------------
-    # Reverse-index construction
-    # ------------------------------------------------------------------
-    def _index_refs(self, rec: dict, rtype: str, store_path: Path) -> None:
-        """Add all outgoing references from *rec* to the reverse index."""
+    def _index_refs(self, rec: dict, rtype: str) -> None:
         source_id = rec["id"]
-        for (rt, field), _target_kind in _REFERENCE_SPEC.items():
-            if rt != rtype:
+        for (rt, field), tkind in _REFERENCE_SPEC.items():
+            if rt != rtype or tkind is None:
                 continue
-            if _target_kind is None:
-                continue  # external ref (investigation_id)
             value = rec.get(field)
             if value is None or _is_unknown(value):
                 continue
-            ids = value if isinstance(value, list) else [value]
-            for target_id in ids:
-                if isinstance(target_id, str):
-                    self._reverse.setdefault(target_id, []).append(
-                        (source_id, rtype, field)
-                    )
-        # Handle superseded_by (same-type, not always in REFERENCE_SPEC)
-        sb = rec.get("superseded_by")
-        if sb and isinstance(sb, str) and not _is_unknown(sb):
-            self._reverse.setdefault(sb, []).append(
-                (source_id, rtype, "superseded_by")
-            )
-        # Handle supersedes on knowledge_claim
-        sup = rec.get("supersedes")
-        if sup and isinstance(sup, str) and not _is_unknown(sup):
-            self._reverse.setdefault(sup, []).append(
-                (source_id, rtype, "supersedes")
-            )
+            for tid in (value if isinstance(value, list) else [value]):
+                if isinstance(tid, str):
+                    self._reverse.setdefault(tid, []).append(
+                        (source_id, rtype, field))
+        for attr in ("superseded_by", "supersedes"):
+            v = rec.get(attr)
+            if v and isinstance(v, str) and not _is_unknown(v):
+                self._reverse.setdefault(v, []).append(
+                    (source_id, rtype, attr))
 
     # ------------------------------------------------------------------
-    # Deep-copy helper
+    # Central safe-access helper
     # ------------------------------------------------------------------
-    @staticmethod
-    def _deep_copy(rec: dict) -> dict:
-        """Return a defensive deep copy of a record."""
-        return copy.deepcopy(rec)
+    def _safe_get(self, record_id: str) -> Optional[tuple[dict, str]]:
+        """Return (deep_copy, record_type) or None.  Refuses ambiguous IDs."""
+        if record_id in self._ambiguous_ids:
+            return None  # caller decides how to report
+        entry = self._records.get(record_id)
+        if entry is None:
+            return None
+        return (copy.deepcopy(entry[0]), entry[2])
+
+    def _is_ambiguous(self, record_id: str) -> bool:
+        return record_id in self._ambiguous_ids
 
     # ------------------------------------------------------------------
     # P0: resolve
@@ -212,18 +179,14 @@ class StoreAccessor:
                 version: Optional[str] = None) -> Optional[dict]:
         """Resolve any record ID across all types and stores.
 
-        Returns the record dict (a deep copy), or None if not found.
-        Raises ``ConflictError`` when the same ID has different content
-        across stores.  Identical cross-store copies are acceptable.
-
-        Parameters
-        ----------
-        record_type : str, optional
-            If given, only return a record of this type.
-        version : str, optional
-            If given (for knowledge_claim), only return a record with
-            this version.
+        Returns a deep copy, or None if not found.
+        Raises ``ConflictError`` on ambiguous records (conflicting
+        cross-store content or intra-store raw duplicates).
         """
+        if record_id in self._ambiguous_ids:
+            raise ConflictError(
+                f"record {record_id!r} is ambiguous — conflicting content "
+                f"across stores or duplicate raw entries")
         entry = self._records.get(record_id)
         if entry is None:
             return None
@@ -232,46 +195,17 @@ class StoreAccessor:
             return None
         if version is not None and str(rec.get("version", "")) != str(version):
             return None
-        if record_id in self._conflicting_ids:
-            stores = [str(o[1]) for o in self._all_occurrences[record_id]]
-            raise ConflictError(
-                f"record {record_id!r} has conflicting content across "
-                f"stores: {stores}")
-        return self._deep_copy(rec)
+        return copy.deepcopy(rec)
 
     def resolve_typed(self, record_id: str) -> Optional[tuple[dict, str, Path]]:
-        """Resolve with type and store metadata.
-
-        Raises ``ConflictError`` on ambiguous records.
-        """
-        entry = self._records.get(record_id)
-        if entry is None:
-            return None
-        if record_id in self._conflicting_ids:
-            stores = [str(o[1]) for o in self._all_occurrences[record_id]]
+        """Resolve with type and store metadata.  Raises on ambiguity."""
+        if record_id in self._ambiguous_ids:
             raise ConflictError(
-                f"record {record_id!r} has conflicting content across "
-                f"stores: {stores}")
-        return (self._deep_copy(entry[0]), entry[2], entry[1])
-
-    # ------------------------------------------------------------------
-    # Internal resolve — for traversal, identical copies pass silently
-    # but conflicting copies are reported as errors in the result.
-    # ------------------------------------------------------------------
-    def _resolve_for_traversal(self, record_id: str) -> Optional[dict]:
-        """Resolve for internal traversal (support/dependents).
-
-        Identical cross-store copies pass (they already deduplicate).
-        Conflicting copies return a record with an ``"ambiguous"`` error
-        marker — they are NOT silently selected.
-        """
+                f"record {record_id!r} is ambiguous")
         entry = self._records.get(record_id)
         if entry is None:
             return None
-        if record_id in self._conflicting_ids:
-            return {"id": record_id, "error": "ambiguous",
-                    "detail": "conflicting content across stores"}
-        return self._deep_copy(entry[0])
+        return (copy.deepcopy(entry[0]), entry[2], entry[1])
 
     # ------------------------------------------------------------------
     # P0: dependents
@@ -279,9 +213,8 @@ class StoreAccessor:
     def dependents(self, record_id: str) -> list[dict]:
         """Find all records that reference *record_id*.
 
-        Returns a list of ``{record_id, record_type, field, store}``
-        dicts — one per (source, field) pair.  Deduplicated by
-        (source_id, field).
+        Excludes references originating from ambiguous source records,
+        since their reference targets may be incorrect.
         """
         raw = self._reverse.get(record_id, [])
         seen = set()
@@ -291,13 +224,15 @@ class StoreAccessor:
             if key in seen:
                 continue
             seen.add(key)
+            # Skip references from ambiguous sources.
+            if source_id in self._ambiguous_ids:
+                continue
             entry = self._records.get(source_id)
-            store_path = str(entry[1]) if entry else "unknown"
             results.append({
                 "record_id": source_id,
                 "record_type": source_type,
                 "field": field,
-                "store": store_path,
+                "store": str(entry[1]) if entry else "unknown",
             })
         return results
 
@@ -307,92 +242,82 @@ class StoreAccessor:
     def support(self, claim_id: str) -> dict:
         """Traverse a knowledge claim's evidentiary basis.
 
-        Returns::
-
-            {
-                "claim": <record or {id, error}>,
-                "observations": [...],
-                "interventions": [...],
-                "evidence": [...],
-                "evidence_validity": [...],
-            }
-
-        Missing references are ``{id, error: "unresolved"}``.
-        Conflicting references are ``{id, error: "ambiguous", detail: ...}``.
         Only explicitly recorded references are traversed — this operation
         does not infer evidence relationships that aren't in the graph.
+
+        Ambiguous records are reported as ``{id, error: "ambiguous"}``.
+        Missing records as ``{id, error: "unresolved"}``.
         """
-        claim = self._resolve_for_traversal(claim_id)
-        if claim is None:
-            return {"claim": {"id": claim_id, "error": "unresolved"},
-                    "observations": [], "interventions": [],
-                    "evidence": [], "evidence_validity": []}
+        claim = self._support_resolve(claim_id)
         if "error" in claim:
-            return {"claim": claim,
-                    "observations": [], "interventions": [],
-                    "evidence": [], "evidence_validity": []}
+            return {"claim": claim, "observations": [],
+                    "interventions": [], "evidence": [],
+                    "evidence_validity": []}
 
         observations = []
         interventions = []
         evidence = []
         evidence_validity = []
-        seen_ids: set[str] = set()
+        seen: set[str] = set()
 
-        # Step 1: resolve source_evidence_refs → observations or evidence
         for ref_id in claim.get("source_evidence_refs", []):
-            rec = self._resolve_for_traversal(ref_id)
-            if rec is None:
-                observations.append({"id": ref_id, "error": "unresolved"})
+            ref = self._support_resolve(ref_id)
+            if "error" in ref:
+                observations.append(ref)
                 continue
-            if "error" in rec:
-                observations.append(rec)
-                continue
-            rtype = rec.get("record_type", "")
-            if rtype == "observation" and ref_id not in seen_ids:
-                seen_ids.add(ref_id)
-                observations.append(rec)
-                # Step 2: observation → intervention
-                iv_id = rec.get("intervention_id")
-                if iv_id and iv_id not in seen_ids:
-                    iv = self._resolve_for_traversal(iv_id)
-                    seen_ids.add(iv_id)
-                    if iv and "error" not in iv:
+            rtype = ref.get("record_type", "")
+            if rtype == "observation" and ref_id not in seen:
+                seen.add(ref_id)
+                observations.append(ref)
+                iv_id = ref.get("intervention_id")
+                if iv_id and iv_id not in seen:
+                    seen.add(iv_id)
+                    iv = self._support_resolve(iv_id, expected_type="intervention")
+                    if "error" not in iv:
                         interventions.append(iv)
-                        # Step 3: intervention → governing_design (evidence)
                         gd = iv.get("governing_design")
-                        if gd and gd not in seen_ids:
-                            ev = self._resolve_for_traversal(gd)
-                            seen_ids.add(gd)
-                            if ev is None:
-                                evidence.append({"id": gd, "error": "unresolved"})
-                            else:
-                                evidence.append(ev)
-                    elif iv is None:
-                        interventions.append({"id": iv_id, "error": "unresolved"})
+                        if gd and gd not in seen:
+                            seen.add(gd)
+                            ev = self._support_resolve(gd, expected_type="evidence")
+                            evidence.append(ev)
                     else:
-                        interventions.append(iv)  # ambiguous marker
-            elif rtype == "evidence" and ref_id not in seen_ids:
-                seen_ids.add(ref_id)
-                evidence.append(rec)
+                        interventions.append(iv)
+            elif rtype == "evidence" and ref_id not in seen:
+                seen.add(ref_id)
+                evidence.append(ref)
 
-        # Step 4: find evidence_validity records for any resolved evidence
-        all_ev_ids = {e["id"] for e in evidence if "error" not in e}
-        all_obs_ids = {o["id"] for o in observations if "error" not in o}
-        target_ids = all_ev_ids | all_obs_ids
+        # Evidence validity for resolved evidence and observations.
+        resolved_ids = (
+            {e["id"] for e in evidence if "error" not in e} |
+            {o["id"] for o in observations if "error" not in o}
+        )
         for _, store in self._stores:
             for evv in store.all("evidence_validity"):
-                ref = evv.get("evidence_ref")
-                if ref in target_ids and evv["id"] not in seen_ids:
-                    seen_ids.add(evv["id"])
-                    evidence_validity.append(self._deep_copy(evv))
+                eid = evv["id"]
+                if eid in seen or eid in self._ambiguous_ids:
+                    continue
+                if evv.get("evidence_ref") in resolved_ids:
+                    seen.add(eid)
+                    evidence_validity.append(copy.deepcopy(evv))
 
-        return {
-            "claim": claim,
-            "observations": observations,
-            "interventions": interventions,
-            "evidence": evidence,
-            "evidence_validity": evidence_validity,
-        }
+        return {"claim": claim, "observations": observations,
+                "interventions": interventions, "evidence": evidence,
+                "evidence_validity": evidence_validity}
+
+    def _support_resolve(self, rid: str, *,
+                         expected_type: Optional[str] = None) -> dict:
+        """Resolve a record for support() traversal with diagnostics."""
+        if rid in self._ambiguous_ids:
+            return {"id": rid, "error": "ambiguous",
+                    "detail": "conflicting content across stores"}
+        entry = self._records.get(rid)
+        if entry is None:
+            return {"id": rid, "error": "unresolved"}
+        rec, _path, rtype = entry
+        if expected_type and rtype != expected_type:
+            return {"id": rid, "error": "wrong_type",
+                    "detail": f"expected {expected_type}, got {rtype}"}
+        return copy.deepcopy(rec)
 
     # ------------------------------------------------------------------
     # P0: filter
@@ -402,51 +327,25 @@ class StoreAccessor:
                **criteria) -> list[dict]:
         """Filter records of a given type by field values.
 
-        Keyword arguments are field criteria:
-          - ``field=value`` — exact match (string equality)
-          - ``field__contains=substring`` — case-insensitive substring
-          - ``field__in=[v1, v2]`` — membership
-          - ``field__not=value`` — exclusion
-
-        Superseded records are excluded by default.  A record is considered
-        superseded if:
-          - It has a ``superseded_by`` field set, OR
-          - Another record's ``supersedes`` field names it.
-
-        Records with conflicting content across stores are excluded and
-        a warning is emitted to the results (as a dict with ``error:
-        "ambiguous"``).
+        Ambiguous records (conflicting cross-store content or raw
+        duplicates) are excluded.  Superseded records are excluded
+        by default.
         """
         if record_type not in RECORD_TYPES:
             raise ValueError(f"unknown record_type: {record_type}")
-
         results = []
         seen = set()
         for rid, (rec, _path, rtype) in self._records.items():
             if rtype != record_type or rid in seen:
                 continue
             seen.add(rid)
-
-            # Conflict check — do not silently select.
-            if rid in self._conflicting_ids:
+            if rid in self._ambiguous_ids:
                 continue
-
-            # Skip intra-store duplicates.
-            if any(rid == dup_id and str(_path) == str(dup_path)
-                   for dup_path, dup_rtype, dup_id
-                   in self._intra_store_duplicates):
-                continue
-
-            # Supersession filter: check both explicit field and cross-store map.
             if not include_superseded:
-                if rec.get("superseded_by"):
+                if rec.get("superseded_by") or rid in self._superseded_by:
                     continue
-                if rid in self._superseded_by:
-                    continue
-
             if self._matches(rec, criteria):
-                results.append(self._deep_copy(rec))
-
+                results.append(copy.deepcopy(rec))
         return results
 
     @staticmethod
@@ -454,25 +353,17 @@ class StoreAccessor:
         for key, expected in criteria.items():
             if key.endswith("__contains"):
                 field = key[:-10]
-                value = rec.get(field, "")
-                if not isinstance(value, str):
-                    value = str(value)
+                value = str(rec.get(field, ""))
                 if expected.lower() not in value.lower():
                     return False
             elif key.endswith("__in"):
-                field = key[:-4]
-                value = rec.get(field)
-                if value not in expected:
+                if rec.get(key[:-4]) not in expected:
                     return False
             elif key.endswith("__not"):
-                field = key[:-5]
-                value = rec.get(field)
-                if value == expected:
+                if rec.get(key[:-5]) == expected:
                     return False
-            else:
-                value = rec.get(key)
-                if value != expected:
-                    return False
+            elif rec.get(key) != expected:
+                return False
         return True
 
     # ------------------------------------------------------------------
@@ -481,235 +372,192 @@ class StoreAccessor:
     def validate(self) -> list[dict]:
         """Structural integrity check across all stores.
 
-        Returns a list of issue dicts::
-
-            {store, record_type, record_id, issue, severity}
-
-        ``severity`` is ``"error"`` for broken references and schema
-        violations, ``"warning"`` for potential data-quality issues that
-        may have legitimate explanations.
-
-        Preserves Contract's existing typed-reference validation semantics
-        across stores: target type, committed-design constraints, typed
-        adjudication subjects, and same-type supersession.
-
-        Does NOT assess semantic adequacy — that requires interpretation.
+        Preserves Contract's typed-reference validation semantics:
+        target type, committed-design constraints (kind, event, temporal
+        precedence, missing timestamps), typed adjudication subjects,
+        same-type supersession, and version consistency.
         """
         issues: list[dict] = []
 
-        # Intra-store raw JSONL duplicates (hidden by Contract._load).
-        for store_path, rtype, rid in self._intra_store_duplicates:
+        # Raw JSONL duplicates.
+        for store_path, rtype, rid in self._raw_duplicates:
             issues.append({
-                "store": str(store_path),
-                "record_type": rtype,
+                "store": str(store_path), "record_type": rtype,
                 "record_id": rid,
-                "issue": (
-                    f"duplicate ID in raw JSONL: later entry silently "
-                    f"overwrites earlier entry in {rtype}s.jsonl"
-                ),
-                "severity": "error",
-            })
+                "issue": f"duplicate ID in raw JSONL: {rtype}s.jsonl",
+                "severity": "error"})
 
-        # Cross-store conflicts (same ID, different content).
-        for rid in self._conflicting_ids:
-            occs = self._all_occurrences[rid]
-            stores = [str(o[1]) for o in occs]
-            issues.append({
-                "store": stores[0],
-                "record_type": occs[0][2],
-                "record_id": rid,
-                "issue": (
-                    f"cross-store conflict: content differs across "
-                    f"stores {stores}"
-                ),
-                "severity": "error",
-            })
+        # Cross-store conflicts.
+        for rid in self._ambiguous_ids:
+            if rid not in {d[2] for d in self._raw_duplicates}:
+                occs = self._all_occurrences.get(rid, [])
+                stores = [str(o[1]) for o in occs]
+                issues.append({
+                    "store": stores[0],
+                    "record_type": occs[0][2] if occs else "unknown",
+                    "record_id": rid,
+                    "issue": f"cross-store conflict: {stores}",
+                    "severity": "error"})
 
         for store_path, store in self._stores:
             sp = str(store_path)
-
             for rtype in RECORD_TYPES:
                 for rec in store.all(rtype):
                     rid = rec["id"]
-                    base = {"store": sp, "record_type": rtype, "record_id": rid}
+                    base = {"store": sp, "record_type": rtype,
+                            "record_id": rid}
 
-                    # Schema conformance
+                    # Schema conformance.
                     for v in validate_record(rec):
-                        issues.append({**base, "issue": v, "severity": "error"})
+                        issues.append({**base, "issue": v,
+                                       "severity": "error"})
 
-                    # Typed referential integrity
+                    # Typed referential integrity.
                     issues += self._check_typed_refs(rec, rtype, base)
 
-                    # Supersession acyclicity (knowledge_claim)
+                    # Supersession acyclicity.
                     if rtype == "knowledge_claim":
-                        chain = set()
-                        cur = rid
+                        chain: set[str] = set()
+                        cur: Optional[str] = rid
                         while cur:
                             if cur in chain:
                                 issues.append({
                                     **base,
-                                    "issue": f"supersession cycle involving {cur}",
-                                    "severity": "error",
-                                })
+                                    "issue": f"supersession cycle: {cur}",
+                                    "severity": "error"})
                                 break
                             chain.add(cur)
-                            rec2 = self._records.get(cur)
-                            cur = rec2[0].get("supersedes") if rec2 else None
+                            e = self._records.get(cur)
+                            cur = e[0].get("supersedes") if e else None
 
-                    # Same-type supersession
+                    # Same-type superseded_by.
                     sb = rec.get("superseded_by")
                     if sb and isinstance(sb, str) and not _is_unknown(sb):
                         target = self._records.get(sb)
-                        if target and target[2] != rtype:
+                        if target is None:
                             issues.append({
                                 **base,
-                                "issue": (
-                                    f"superseded_by {sb!r} resolves to "
-                                    f"{target[2]}, not {rtype}"
-                                ),
-                                "severity": "error",
-                            })
+                                "issue": f"dangling superseded_by: {sb}",
+                                "severity": "error"})
+                        elif target[2] != rtype:
+                            issues.append({
+                                **base,
+                                "issue": (f"superseded_by {sb!r} resolves "
+                                          f"to {target[2]}, not {rtype}"),
+                                "severity": "error"})
 
-                    # Knowledge application version check
+                    # KnowledgeApplication version check.
                     if rtype == "knowledge_application":
-                        claim_id = rec.get("knowledge_claim_id")
-                        claim_ver = rec.get("knowledge_claim_version")
-                        if claim_id and claim_ver:
-                            claim_entry = self._records.get(claim_id)
-                            if claim_entry:
-                                actual_ver = claim_entry[0].get("version")
-                                if str(actual_ver) != str(claim_ver):
+                        cid = rec.get("knowledge_claim_id")
+                        cver = rec.get("knowledge_claim_version")
+                        if cid and cver:
+                            ce = self._records.get(cid)
+                            if ce:
+                                av = ce[0].get("version")
+                                if str(av) != str(cver):
                                     issues.append({
                                         **base,
                                         "issue": (
-                                            f"version mismatch: application "
-                                            f"references claim {claim_id} "
-                                            f"version {claim_ver!r}, but "
-                                            f"claim has version {actual_ver!r}"
-                                        ),
-                                        "severity": "error",
-                                    })
+                                            f"version mismatch: {cid} "
+                                            f"v{cver!r} vs v{av!r}"),
+                                        "severity": "error"})
 
-                    # Provenance difference detection
+                    # Provenance difference.
                     if rtype == "observation":
-                        obs_prov = rec.get("provenance", "")
-                        iv_id = rec.get("intervention_id")
-                        if iv_id:
-                            iv_entry = self._records.get(iv_id)
-                            if iv_entry:
-                                iv_prov = iv_entry[0].get(
-                                    "execution_provenance", "")
-                                obs_rank = _PROVENANCE_RANK.get(obs_prov, 0)
-                                iv_rank = _PROVENANCE_RANK.get(iv_prov, 0)
-                                if obs_rank < iv_rank and obs_prov and iv_prov:
-                                    issues.append({
-                                        **base,
-                                        "issue": (
-                                            f"provenance difference: "
-                                            f"observation '{obs_prov}' vs "
-                                            f"parent intervention "
-                                            f"'{iv_prov}' — may be "
-                                            f"legitimate (supplementary "
-                                            f"measurement) or indicate a "
-                                            f"recording concern"
-                                        ),
-                                        "severity": "warning",
-                                    })
+                        self._check_provenance(rec, base, issues)
 
         return issues
 
     def _check_typed_refs(self, rec: dict, rtype: str,
                           base: dict) -> list[dict]:
-        """Validate references with their expected target types.
-
-        Reuses the semantics from Contract._check_refs but operates
-        across stores.
-        """
         issues = []
-        for (rt, field), target_kind in _REFERENCE_SPEC.items():
-            if rt != rtype or target_kind is None:
+        for (rt, field), tkind in _REFERENCE_SPEC.items():
+            if rt != rtype or tkind is None:
                 continue
             value = rec.get(field)
             if value is None or _is_unknown(value):
                 continue
-            ids = value if isinstance(value, list) else [value]
-            for tid in ids:
+            for tid in (value if isinstance(value, list) else [value]):
                 if not isinstance(tid, str):
                     continue
                 target = self._records.get(tid)
-
-                # Existence check
                 if target is None:
                     issues.append({
                         **base,
                         "issue": f"dangling reference: {field} -> {tid}",
-                        "severity": "error",
-                    })
+                        "severity": "error"})
                     continue
+                trec, _tp, trtype = target
 
-                target_rec, _tpath, target_rtype = target
+                if tkind == "typed_subject":
+                    exp = rec.get("subject_type")
+                    if exp and trtype != exp:
+                        issues.append({
+                            **base,
+                            "issue": (f"{field} -> {tid}: expected "
+                                      f"{exp}, got {trtype}"),
+                            "severity": "error"})
 
-                # Type check
-                if target_kind == "typed_subject":
-                    # Adjudication: subject_id must match subject_type
-                    expected_type = rec.get("subject_type")
-                    if expected_type and target_rtype != expected_type:
+                elif tkind == "committed_evidence":
+                    if trec.get("kind") != "design_document":
                         issues.append({
                             **base,
-                            "issue": (
-                                f"{field} -> {tid}: expected "
-                                f"{expected_type}, got {target_rtype}"
-                            ),
-                            "severity": "error",
-                        })
-                elif target_kind == "committed_evidence":
-                    # governing_design: must be committed design_document
-                    # with temporal precedence
-                    if target_rec.get("kind") != "design_document":
+                            "issue": (f"{field} -> {tid}: expected "
+                                      f"kind=design_document, "
+                                      f"got {trec.get('kind')!r}"),
+                            "severity": "error"})
+                    if trec.get("event") != "committed":
                         issues.append({
                             **base,
-                            "issue": (
-                                f"{field} -> {tid}: expected "
-                                f"kind=design_document, "
-                                f"got {target_rec.get('kind')!r}"
-                            ),
-                            "severity": "error",
-                        })
-                    if target_rec.get("event") != "committed":
+                            "issue": (f"{field} -> {tid}: expected "
+                                      f"event=committed, "
+                                      f"got {trec.get('event')!r}"),
+                            "severity": "error"})
+                    ct = trec.get("registered_at", "")
+                    rt_ = rec.get("created_at",
+                                  rec.get("registered_at", ""))
+                    if not ct:
                         issues.append({
                             **base,
-                            "issue": (
-                                f"{field} -> {tid}: expected "
-                                f"event=committed, "
-                                f"got {target_rec.get('event')!r}"
-                            ),
-                            "severity": "error",
-                        })
-                    # Temporal precedence
-                    commit_time = target_rec.get("registered_at", "")
-                    rec_time = rec.get(
-                        "created_at", rec.get("registered_at", ""))
-                    if commit_time and rec_time and commit_time > rec_time:
+                            "issue": (f"{field} -> {tid}: committed "
+                                      f"design has no registered_at"),
+                            "severity": "error"})
+                    elif rt_ and ct > rt_:
                         issues.append({
                             **base,
-                            "issue": (
-                                f"{field} -> {tid}: commitment "
-                                f"({commit_time}) post-dates governed "
-                                f"record ({rec_time})"
-                            ),
-                            "severity": "error",
-                        })
+                            "issue": (f"{field} -> {tid}: commitment "
+                                      f"({ct}) post-dates record "
+                                      f"({rt_})"),
+                            "severity": "error"})
+
                 else:
-                    # Standard type check
-                    expected = _TARGET_TYPES.get(target_kind)
-                    if expected and target_rtype not in expected:
+                    expected = _TARGET_TYPES.get(tkind)
+                    if expected and trtype not in expected:
                         issues.append({
                             **base,
-                            "issue": (
-                                f"{field} -> {tid}: expected "
-                                f"{'/'.join(expected)}, "
-                                f"got {target_rtype}"
-                            ),
-                            "severity": "error",
-                        })
+                            "issue": (f"{field} -> {tid}: expected "
+                                      f"{'/'.join(expected)}, "
+                                      f"got {trtype}"),
+                            "severity": "error"})
         return issues
+
+    def _check_provenance(self, rec: dict, base: dict,
+                          issues: list[dict]) -> None:
+        obs_prov = rec.get("provenance", "")
+        iv_id = rec.get("intervention_id")
+        if not iv_id:
+            return
+        iv_entry = self._records.get(iv_id)
+        if not iv_entry:
+            return
+        iv_prov = iv_entry[0].get("execution_provenance", "")
+        if (obs_prov and iv_prov
+                and _PROVENANCE_RANK.get(obs_prov, 0)
+                < _PROVENANCE_RANK.get(iv_prov, 0)):
+            issues.append({
+                **base,
+                "issue": (f"provenance difference: observation "
+                          f"'{obs_prov}' vs parent intervention "
+                          f"'{iv_prov}' — may be legitimate or "
+                          f"indicate a recording concern"),
+                "severity": "warning"})
