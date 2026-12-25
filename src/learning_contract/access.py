@@ -576,3 +576,237 @@ class StoreAccessor:
                           f"'{iv_prov}' — may be legitimate or "
                           f"indicate a recording concern"),
                 "severity": "warning"})
+
+    # ------------------------------------------------------------------
+    # P1: impact
+    # ------------------------------------------------------------------
+    def impact(self, record_id: str) -> dict:
+        """Identify records potentially affected when *record_id* changes.
+
+        Traverses the dependency graph outward from *record_id* to find
+        all direct and transitive dependents: claims citing the
+        observation, decisions applying those claims, etc.
+
+        Returns::
+
+            {
+                "source": <record or {id, error}>,
+                "direct": [{"record": ..., "via_field": ...}, ...],
+                "transitive": [{"record": ..., "via_field": ...,
+                                "path": [id, ...]}, ...],
+                "remaining_support": {
+                    claim_id: {
+                        "within_affected": [ref_ids in the affected set],
+                        "outside_affected": [ref_ids not in the affected set],
+                        "unresolvable": [ref_ids that are ambiguous/missing],
+                    }
+                },
+                "affected_decisions": [...],
+                "completeness": "complete" | "partial",
+                "excluded": [{"id": ..., "reason": ...}, ...],
+            }
+
+        **This operation identifies records requiring assessment.
+        It does NOT determine whether those records are invalidated.**
+
+        ``completeness`` is ``"partial"`` when any record in the
+        traversal path is ambiguous, unresolved, or when the source
+        itself is missing.  An unresolved source is partial because
+        other records may still reference the missing ID.
+        """
+        excluded: list[dict] = []
+
+        # Ambiguous source.
+        if record_id in self._ambiguous_ids:
+            return {
+                "source": {"id": record_id, "error": "ambiguous"},
+                "direct": [], "transitive": [],
+                "remaining_support": {},
+                "affected_decisions": [],
+                "completeness": "partial",
+                "excluded": [{"id": record_id, "reason": "ambiguous"}],
+            }
+
+        source_entry = self._records.get(record_id)
+
+        # Unresolved source: partial — other records may reference it.
+        # Still traverse reverse refs in case anything does.
+        if source_entry is None:
+            source_rec = {"id": record_id, "error": "unresolved"}
+            excluded.append({"id": record_id, "reason": "unresolved_source"})
+        else:
+            source_rec = copy.deepcopy(source_entry[0])
+
+        direct: list[dict] = []
+        transitive: list[dict] = []
+        affected_decisions: list[dict] = []
+        visited: set[str] = {record_id}
+        seen_decisions: set[str] = set()
+        # Track all affected record IDs for remaining_support classification.
+        affected_ids: set[str] = {record_id}
+
+        # BFS outward through dependents.
+        # Depth 0 = source; depth 1 = direct; depth 2+ = transitive.
+        queue: list[tuple[str, int, list[str]]] = [(record_id, 0, [])]
+
+        while queue:
+            current_id, depth, path = queue.pop(0)
+            deps = self._reverse.get(current_id, [])
+            seen_edges: set[tuple[str, str]] = set()
+
+            for dep_id, dep_type, field in deps:
+                edge = (dep_id, field)
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
+
+                # Cycle guard: source must not appear as its own dependent.
+                if dep_id == record_id:
+                    continue
+
+                # Ambiguous dependent.
+                if dep_id in self._ambiguous_ids:
+                    if dep_id not in {e["id"] for e in excluded}:
+                        excluded.append(
+                            {"id": dep_id, "reason": "ambiguous"})
+                    continue
+
+                entry = self._records.get(dep_id)
+                if entry is None:
+                    if dep_id not in {e["id"] for e in excluded}:
+                        excluded.append(
+                            {"id": dep_id, "reason": "unresolved"})
+                    continue
+
+                dep_rec = copy.deepcopy(entry[0])
+                dep_path = path + [current_id]
+
+                # Classify: first encounter determines direct vs transitive.
+                if dep_id not in visited:
+                    visited.add(dep_id)
+                    affected_ids.add(dep_id)
+                    item = {
+                        "record": dep_rec,
+                        "via_field": field,
+                        "path": dep_path,
+                    }
+                    if depth == 0:
+                        direct.append(item)
+                    else:
+                        transitive.append(item)
+
+                    # Collect affected decisions from multiple sources:
+                    # 1. Decision points directly in evidence_known
+                    if dep_type == "decision_point":
+                        if dep_id not in seen_decisions:
+                            seen_decisions.add(dep_id)
+                            affected_decisions.append({
+                                "decision_id": dep_id,
+                                "decision": dep_rec,
+                                "reached_via": field,
+                                "via_record": current_id,
+                            })
+
+                    # 2. Decisions reached through knowledge_applications.
+                    #    Enqueue the decision for further traversal (its
+                    #    selected_action may reference interventions with
+                    #    downstream observations).
+                    if dep_type == "knowledge_application":
+                        target_dp = dep_rec.get("target_decision_id")
+                        if target_dp and target_dp not in seen_decisions:
+                            if target_dp in self._ambiguous_ids:
+                                excluded.append({
+                                    "id": target_dp,
+                                    "reason": "ambiguous_decision"})
+                            else:
+                                dp_entry = self._records.get(target_dp)
+                                if dp_entry is None:
+                                    excluded.append({
+                                        "id": target_dp,
+                                        "reason": "unresolved_decision"})
+                                else:
+                                    seen_decisions.add(target_dp)
+                                    affected_decisions.append({
+                                        "decision_id": target_dp,
+                                        "decision": copy.deepcopy(
+                                            dp_entry[0]),
+                                        "applied_claim": dep_rec.get(
+                                            "knowledge_claim_id"),
+                                        "via_application": dep_id,
+                                    })
+                                    # Continue traversal through the
+                                    # decision — its downstream work
+                                    # may also be affected.
+                                    if target_dp not in visited:
+                                        visited.add(target_dp)
+                                        affected_ids.add(target_dp)
+                                        queue.append((
+                                            target_dp, depth + 2,
+                                            dep_path + [dep_id]))
+
+                    # Continue BFS.
+                    queue.append((dep_id, depth + 1, dep_path))
+
+        # Remaining support: for ALL affected claims (direct + transitive),
+        # classify each source_evidence_ref.
+        remaining_support: dict[str, dict[str, list[str]]] = {}
+        for item in direct + transitive:
+            rec = item["record"]
+            if rec.get("record_type") != "knowledge_claim":
+                continue
+            claim_id = rec["id"]
+            refs = rec.get("source_evidence_refs", [])
+            within: list[str] = []
+            outside: list[str] = []
+            unresolvable: list[str] = []
+            for ref in refs:
+                if ref in affected_ids:
+                    within.append(ref)
+                elif ref in self._ambiguous_ids:
+                    unresolvable.append(ref)
+                elif self._records.get(ref) is None:
+                    unresolvable.append(ref)
+                else:
+                    outside.append(ref)
+            remaining_support[claim_id] = {
+                "within_affected": within,
+                "outside_affected": outside,
+                "unresolvable": unresolvable,
+            }
+
+        # Completeness: conservative — partial if anything prevented
+        # full traversal or complete reference resolution.
+        has_unresolvable_refs = any(
+            rs.get("unresolvable")
+            for rs in remaining_support.values()
+        )
+        # Raw JSONL duplicates may conceal dependency edges: an
+        # overwritten record may have referenced different targets than
+        # the surviving entry, preventing affected records from being
+        # discovered.  Conservative: partial whenever duplicates exist
+        # in any loaded store.
+        has_concealed_edges = len(self._raw_duplicates) > 0
+        if excluded or has_unresolvable_refs or has_concealed_edges:
+            completeness = "partial"
+            if has_unresolvable_refs:
+                excluded.append({
+                    "id": "_aggregate",
+                    "reason": "unresolvable_supporting_references"})
+            if has_concealed_edges:
+                excluded.append({
+                    "id": "_aggregate",
+                    "reason": "raw_duplicates_may_conceal_edges"})
+        else:
+            completeness = "complete"
+
+        return {
+            "source": source_rec,
+            "direct": direct,
+            "transitive": transitive,
+            "remaining_support": remaining_support,
+            "affected_decisions": affected_decisions,
+            "completeness": completeness,
+            "excluded": excluded,
+        }
+
+
