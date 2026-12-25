@@ -28,6 +28,7 @@ Issues = "https://github.com/remyxai/learning-contract/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=7", "jsonschema>=4.0"]
+mcp = ["mcp>=1.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

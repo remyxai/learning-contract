@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Standalone read-only MCP server for Learning Contract stores.
+
+Exposes the six StoreAccessor operations as MCP tools:
+  lc_resolve, lc_dependents, lc_support, lc_filter, lc_validate, lc_impact
+
+Requires: learning-contract, mcp (pip install learning-contract mcp)
+
+Usage:
+    python -m learning_contract.mcp_server /path/to/store1 [/path/to/store2 ...]
+
+    # Or via stdio for MCP clients:
+    echo '{"stores": ["/path/to/store"]}' | python -m learning_contract.mcp_server --stdin
+
+Configuration for claude.json / .claude.json:
+    {
+        "mcpServers": {
+            "learning-contract": {
+                "type": "stdio",
+                "command": "python",
+                "args": ["-m", "learning_contract.mcp_server", "/path/to/store"]
+            }
+        }
+    }
+
+Does not require Investigate. Does not write to stores. Does not make
+model calls or network requests.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from .access import StoreAccessor, ConflictError
+
+
+def _serialize(obj):
+    """JSON-safe serialization for MCP tool results."""
+    if isinstance(obj, Path):
+        return str(obj)
+    raise TypeError(f"not serializable: {type(obj)}")
+
+
+def create_server(directories: list[Path]) -> "Server":
+    """Create an MCP server wrapping a StoreAccessor.
+
+    Requires the ``mcp`` package (optional dependency).
+    """
+    try:
+        from mcp.server import Server
+        from mcp.types import Tool, TextContent
+    except ImportError:
+        raise ImportError(
+            "MCP adapter requires the 'mcp' package: "
+            "pip install mcp")
+
+    accessor = StoreAccessor(*directories)
+    server = Server("learning-contract")
+
+    @server.list_tools()
+    async def list_tools():
+        return [
+            Tool(
+                name="lc_resolve",
+                description=(
+                    "Resolve a record by ID. Returns the record or an "
+                    "error. Raises on ambiguous records."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                        "record_type": {"type": "string"},
+                        "version": {"type": "string"},
+                    },
+                    "required": ["record_id"],
+                },
+            ),
+            Tool(
+                name="lc_dependents",
+                description=(
+                    "Find all records that reference this ID. "
+                    "Excludes ambiguous sources."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                    },
+                    "required": ["record_id"],
+                },
+            ),
+            Tool(
+                name="lc_support",
+                description=(
+                    "Traverse a claim's evidentiary basis: "
+                    "claim → observations → interventions → evidence. "
+                    "Only follows explicitly recorded references."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "claim_id": {"type": "string"},
+                    },
+                    "required": ["claim_id"],
+                },
+            ),
+            Tool(
+                name="lc_filter",
+                description=(
+                    "Filter records by type and field values. "
+                    "Excludes superseded and ambiguous records by default."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "record_type": {"type": "string"},
+                        "include_superseded": {
+                            "type": "boolean", "default": False},
+                        "criteria": {
+                            "type": "object",
+                            "description": (
+                                "Field criteria: exact match, "
+                                "field__contains, field__in, field__not"),
+                        },
+                    },
+                    "required": ["record_type"],
+                },
+            ),
+            Tool(
+                name="lc_validate",
+                description=(
+                    "Structural integrity check across all stores. "
+                    "Reports errors (broken refs, schema violations) "
+                    "and warnings (provenance differences). "
+                    "Does NOT assess semantic adequacy."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {},
+                },
+            ),
+            Tool(
+                name="lc_impact",
+                description=(
+                    "Identify records potentially affected when a "
+                    "record changes. Reports direct/transitive "
+                    "dependents, remaining support, affected decisions, "
+                    "and completeness. Does NOT determine invalidation."),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                    },
+                    "required": ["record_id"],
+                },
+            ),
+        ]
+
+    @server.call_tool()
+    async def call_tool(name: str, arguments: dict):
+        try:
+            result = _dispatch(accessor, name, arguments)
+            text = json.dumps(result, indent=2, default=_serialize)
+            return [TextContent(type="text", text=text)]
+        except ConflictError as e:
+            return [TextContent(
+                type="text",
+                text=json.dumps({"error": "conflict", "detail": str(e)}))]
+        except Exception as e:
+            return [TextContent(
+                type="text",
+                text=json.dumps({"error": type(e).__name__,
+                                 "detail": str(e)}))]
+
+    return server
+
+
+def _dispatch(acc: StoreAccessor, name: str, args: dict):
+    """Route an MCP tool call to the appropriate StoreAccessor method."""
+    if name == "lc_resolve":
+        result = acc.resolve(
+            args["record_id"],
+            record_type=args.get("record_type"),
+            version=args.get("version"),
+        )
+        if result is None:
+            return {"record": None, "found": False}
+        return {"record": result, "found": True}
+
+    elif name == "lc_dependents":
+        return {"dependents": acc.dependents(args["record_id"])}
+
+    elif name == "lc_support":
+        return acc.support(args["claim_id"])
+
+    elif name == "lc_filter":
+        criteria = args.get("criteria", {})
+        return {"records": acc.filter(
+            args["record_type"],
+            include_superseded=args.get("include_superseded", False),
+            **criteria,
+        )}
+
+    elif name == "lc_validate":
+        issues = acc.validate()
+        errors = [i for i in issues if i["severity"] == "error"]
+        warnings = [i for i in issues if i["severity"] == "warning"]
+        return {
+            "errors": errors,
+            "warnings": warnings,
+            "total_issues": len(issues),
+        }
+
+    elif name == "lc_impact":
+        return acc.impact(args["record_id"])
+
+    else:
+        raise ValueError(f"unknown tool: {name}")
+
+
+def main():
+    """CLI entry point: run the MCP server over stdio."""
+    import asyncio
+
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(__doc__)
+        sys.exit(0)
+
+    dirs = [Path(a) for a in sys.argv[1:] if not a.startswith("-")]
+    if not dirs:
+        print("Usage: python -m learning_contract.mcp_server "
+              "/path/to/store [...]", file=sys.stderr)
+        sys.exit(1)
+
+    for d in dirs:
+        if not d.is_dir():
+            print(f"Not a directory: {d}", file=sys.stderr)
+            sys.exit(1)
+
+    try:
+        from mcp.server.stdio import stdio_server
+    except ImportError:
+        print("MCP adapter requires: pip install mcp", file=sys.stderr)
+        sys.exit(1)
+
+    server = create_server(dirs)
+
+    async def run():
+        async with stdio_server() as (read, write):
+            await server.run(read, write, server.create_initialization_options())
+
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()
