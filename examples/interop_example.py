@@ -82,7 +82,7 @@ def main():
         for cid, rs in impact["remaining_support"].items():
             outside = len(rs["outside_affected"])
             within = len(rs["within_affected"])
-            print(f"   {cid}: {outside} independent refs, "
+            print(f"   {cid}: {outside} refs outside affected set, "
                   f"{within} also affected")
 
     # 5. Resolve a specific record

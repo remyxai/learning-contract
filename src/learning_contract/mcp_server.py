@@ -4,13 +4,10 @@
 Exposes the six StoreAccessor operations as MCP tools:
   lc_resolve, lc_dependents, lc_support, lc_filter, lc_validate, lc_impact
 
-Requires: learning-contract, mcp (pip install learning-contract mcp)
+Requires: learning-contract[mcp] (pip install learning-contract[mcp])
 
 Usage:
     python -m learning_contract.mcp_server /path/to/store1 [/path/to/store2 ...]
-
-    # Or via stdio for MCP clients:
-    echo '{"stores": ["/path/to/store"]}' | python -m learning_contract.mcp_server --stdin
 
 Configuration for claude.json / .claude.json:
     {
@@ -34,6 +31,10 @@ from pathlib import Path
 
 from .access import StoreAccessor, ConflictError
 
+# Maximum response size in characters. Responses exceeding this are
+# truncated with a diagnostic.  Configurable via --max-response-size.
+DEFAULT_MAX_RESPONSE_SIZE = 512_000  # ~500KB
+
 
 def _serialize(obj):
     """JSON-safe serialization for MCP tool results."""
@@ -42,7 +43,42 @@ def _serialize(obj):
     raise TypeError(f"not serializable: {type(obj)}")
 
 
-def create_server(directories: list[Path]) -> "Server":
+def _validate_store_roots(directories: list[Path]) -> list[Path]:
+    """Resolve store paths and reject symlinks escaping their parent."""
+    validated = []
+    for d in directories:
+        d = Path(d)
+        resolved = d.resolve()
+        if not resolved.is_dir():
+            raise ValueError(f"not a directory: {d}")
+        # Reject if the resolved path is a symlink pointing outside
+        # its stated parent (defense against symlink escape).
+        if d.is_symlink():
+            parent = d.parent.resolve()
+            if not resolved.is_relative_to(parent):
+                raise ValueError(
+                    f"symlink escape: {d} resolves to {resolved}, "
+                    f"outside {parent}")
+        validated.append(resolved)
+    return validated
+
+
+def _truncate_response(text: str, max_size: int) -> str:
+    """Truncate a response with a diagnostic if it exceeds max_size."""
+    if len(text) <= max_size:
+        return text
+    truncated = text[:max_size]
+    diagnostic = json.dumps({
+        "warning": "response_truncated",
+        "original_size": len(text),
+        "max_size": max_size,
+    })
+    return truncated + "\n" + diagnostic
+
+
+def create_server(directories: list[Path], *,
+                  max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE
+                  ) -> "Server":
     """Create an MCP server wrapping a StoreAccessor.
 
     Requires the ``mcp`` package (optional dependency).
@@ -53,9 +89,10 @@ def create_server(directories: list[Path]) -> "Server":
     except ImportError:
         raise ImportError(
             "MCP adapter requires the 'mcp' package: "
-            "pip install mcp")
+            "pip install learning-contract[mcp]")
 
-    accessor = StoreAccessor(*directories)
+    validated_dirs = _validate_store_roots(directories)
+    accessor = StoreAccessor(*validated_dirs)
     server = Server("learning-contract")
 
     @server.list_tools()
@@ -158,16 +195,19 @@ def create_server(directories: list[Path]) -> "Server":
         try:
             result = _dispatch(accessor, name, arguments)
             text = json.dumps(result, indent=2, default=_serialize)
+            text = _truncate_response(text, max_response_size)
             return [TextContent(type="text", text=text)]
         except ConflictError as e:
             return [TextContent(
                 type="text",
-                text=json.dumps({"error": "conflict", "detail": str(e)}))]
+                text=json.dumps({"error": "conflict", "detail": str(e)}),
+                isError=True)]
         except Exception as e:
             return [TextContent(
                 type="text",
                 text=json.dumps({"error": type(e).__name__,
-                                 "detail": str(e)}))]
+                                 "detail": str(e)}),
+                isError=True)]
 
     return server
 
@@ -223,7 +263,20 @@ def main():
         print(__doc__)
         sys.exit(0)
 
-    dirs = [Path(a) for a in sys.argv[1:] if not a.startswith("-")]
+    max_size = DEFAULT_MAX_RESPONSE_SIZE
+    args = []
+    i = 1
+    while i < len(sys.argv):
+        if sys.argv[i] == "--max-response-size" and i + 1 < len(sys.argv):
+            max_size = int(sys.argv[i + 1])
+            i += 2
+        elif not sys.argv[i].startswith("-"):
+            args.append(sys.argv[i])
+            i += 1
+        else:
+            i += 1
+
+    dirs = [Path(a) for a in args]
     if not dirs:
         print("Usage: python -m learning_contract.mcp_server "
               "/path/to/store [...]", file=sys.stderr)
@@ -237,10 +290,11 @@ def main():
     try:
         from mcp.server.stdio import stdio_server
     except ImportError:
-        print("MCP adapter requires: pip install mcp", file=sys.stderr)
+        print("MCP adapter requires: pip install learning-contract[mcp]",
+              file=sys.stderr)
         sys.exit(1)
 
-    server = create_server(dirs)
+    server = create_server(dirs, max_response_size=max_size)
 
     async def run():
         async with stdio_server() as (read, write):
