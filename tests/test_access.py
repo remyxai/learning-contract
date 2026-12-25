@@ -1078,6 +1078,32 @@ class TestCommittedDesignTimestamp:
         ts_issues = [i for i in issues if "no registered_at" in i["issue"]]
         assert len(ts_issues) >= 1
 
+    def test_missing_created_at_on_governed_record(self, tmp_path):
+        """Both timestamps must exist for temporal precedence check."""
+        d = tmp_path / "store"
+        d.mkdir()
+        _write_records(d, "evidence", [{
+            "id": "ev_design", "investigation_id": "inv_t",
+            "kind": "design_document", "event": "committed",
+            "ref": "sha256:aaa", "description": "prereg",
+            "registered_by": "agent",
+            "registered_at": "2026-01-01T00:00:00Z",
+        }])
+        _write_records(d, "intervention", [{
+            "id": "iv_1", "investigation_id": "inv_t",
+            "name": "run", "intended_purpose": "test",
+            "fidelity": 1, "execution_status": "executed",
+            "execution_provenance": "directly_observed",
+            "governing_design": "ev_design",
+            "actual_result": {"returncode": 0},
+            # NO created_at — should trigger error
+        }])
+        acc = StoreAccessor(d)
+        issues = acc.validate()
+        ts_issues = [i for i in issues
+                     if "no created_at" in i.get("issue", "")]
+        assert len(ts_issues) >= 1
+
 
 class TestDanglingSuperseededBy:
     """Final review: dangling superseded_by references must be caught."""
@@ -1103,29 +1129,34 @@ class TestDanglingSuperseededBy:
 class TestSupportWrongType:
     """Final review: support() reports wrong-type references explicitly."""
 
-    def test_observation_pointing_to_wrong_type(self, tmp_path):
+    def test_wrong_type_in_source_evidence_refs(self, tmp_path):
+        """source_evidence_refs pointing to a knowledge_claim produces
+        a wrong_type diagnostic, not silent omission."""
         d = tmp_path / "store"
         d.mkdir()
         _write_records(d, "knowledge_claim", [
-            {"id": "kc_bad_ref", "version": "1",
-             "statement": "claim referencing a claim as observation",
+            {"id": "kc_target", "version": "1",
+             "statement": "target claim referenced as evidence",
              "knowledge_type": "scoped_finding",
-             "source_evidence_refs": ["kc_bad_ref"],  # self-ref, wrong type
+             "source_evidence_refs": [], "derivation_method": "investigation",
+             "applicability_conditions": "t", "exclusion_conditions": "n",
+             "adjudication_status": "unadjudicated"},
+            {"id": "kc_referrer", "version": "1",
+             "statement": "claim citing another claim as evidence",
+             "knowledge_type": "scoped_finding",
+             "source_evidence_refs": ["kc_target"],  # wrong type
              "derivation_method": "investigation",
              "applicability_conditions": "t", "exclusion_conditions": "n",
              "adjudication_status": "unadjudicated"},
         ])
         acc = StoreAccessor(d)
-        chain = acc.support("kc_bad_ref")
-        # The self-reference resolves to a knowledge_claim, not an
-        # observation or evidence — support() should not silently include it.
-        # It goes into observations list since source_evidence_refs are tried
-        # as obs first; since it's a knowledge_claim, it's neither obs nor
-        # evidence, so it falls through without being added.
-        obs_ids = [o.get("id") for o in chain["observations"] if "error" not in o]
-        ev_ids = [e.get("id") for e in chain["evidence"] if "error" not in e]
-        # Should NOT appear as a resolved observation or evidence
-        assert "kc_bad_ref" not in obs_ids
-        assert "kc_bad_ref" not in ev_ids
+        chain = acc.support("kc_referrer")
+        # kc_target is neither observation nor evidence — must get a
+        # wrong_type diagnostic, not silent omission
+        wrong = [r for r in chain["observations"]
+                 if r.get("error") == "wrong_type"]
+        assert len(wrong) == 1
+        assert wrong[0]["id"] == "kc_target"
+        assert "knowledge_claim" in wrong[0]["detail"]
 
 

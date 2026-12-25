@@ -285,6 +285,13 @@ class StoreAccessor:
             elif rtype == "evidence" and ref_id not in seen:
                 seen.add(ref_id)
                 evidence.append(ref)
+            elif ref_id not in seen:
+                # source_evidence_refs should only contain observations
+                # or evidence.  Report the wrong type explicitly.
+                seen.add(ref_id)
+                observations.append({
+                    "id": ref_id, "error": "wrong_type",
+                    "detail": f"expected observation/evidence, got {rtype}"})
 
         # Evidence validity for resolved evidence and observations.
         resolved_ids = (
@@ -522,7 +529,15 @@ class StoreAccessor:
                             "issue": (f"{field} -> {tid}: committed "
                                       f"design has no registered_at"),
                             "severity": "error"})
-                    elif rt_ and ct > rt_:
+                    elif not rt_:
+                        issues.append({
+                            **base,
+                            "issue": (f"{field} -> {tid}: governed "
+                                      f"record has no created_at "
+                                      f"(temporal check requires a "
+                                      f"timestamp)"),
+                            "severity": "error"})
+                    elif ct > rt_:
                         issues.append({
                             **base,
                             "issue": (f"{field} -> {tid}: commitment "
