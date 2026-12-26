@@ -1,64 +1,116 @@
 # Longitudinal Knowledge Workflow
 
-This guide demonstrates the complete knowledge lifecycle using
-Investigate and Learning Contract: acquire → preserve → consult →
-assess impact → revalidate → revise.
+This guide is an executable walkthrough of the knowledge lifecycle:
+acquire → validate → serve → consult → assess impact → revise.
+
+## Motivation
+
+An engineering organization re-investigates the same questions because the
+findings of past investigations are never captured in a form a later
+investigation can retrieve, trust, and check for scope. Learning Contract is
+a minimal relational store (one JSONL file per record type, stdlib-only) that
+makes findings first-class records: scoped, evidence-backed, versioned, and
+revisable. The MCP adapter exposes the store read-only to any coding agent,
+so an agent mid-investigation can consult prior findings the same way it
+reads a file — including through the optional `lc_consult` tool when
+consultation is enabled.
+
+The measured benefit in our own use is real but **preliminary**: it comes
+from a **single codebase** and a small number of investigation rounds, and
+round-to-round token counts vary a lot (R0 differed from R3 by roughly 2×
+before any knowledge was involved), so a single round is a noisy estimate.
+Treat the savings figure below as one data point, not a benchmark. Two
+caveats when generalizing it: the tables count **model calls, not dollars**
+(token mix and per-call cost differ across rounds), and the comparison
+assumes findings stay in scope — a stale or wrong claim costs investigation
+time to catch, which is why the revision step below is part of the loop, not
+an afterthought.
 
 ## Prerequisites
 
 ```bash
-pip install learning-contract[mcp,consult]
-pip install investigate  # optional, for structured investigation
+pip install learning-contract[mcp]
 ```
 
-## 1. Acquire an evidence-backed finding
+## Step 1 — Acquire an evidence-backed finding
 
-Conduct an engineering investigation and establish a scoped finding:
+Conduct an investigation, then record what was done, what was measured, and
+what was concluded. `Contract.add` takes the record type positionally and
+every schema field as a keyword argument. Records must be created in
+dependency order — an observation references the intervention that produced
+it, and a claim references the observations that support it.
 
 ```python
 from learning_contract.contract import Contract
 
 store = Contract("./my_project_knowledge", create=True)
 
-# Record what you investigated
+# What was executed (record the intervention before anything references it)
 store.add("intervention",
-    id="inv_sa_vectorized_001",
-    description="Tested numpyro SA vectorized chains vs sequential",
-    execution_provenance="directly_observed")
+    id="iv_cache_ttl_001",
+    investigation_id="inv_cache_ttl",
+    name="external_execution: bench_cache.py TTL sweep",
+    intended_purpose="Measure cache hit rate at TTL=300s vs the 60s baseline",
+    fidelity=1,
+    execution_status="executed",
+    actual_result={"returncode": 0},
+    created_at="2026-12-24T10:00:00+00:00",
+    outcome_available_at="2026-12-24T10:05:00+00:00")
 
-# Record what you observed
+# What was measured — provenance states how the value is KNOWN. This value
+# is computed from the run log, so it is "analytical", not directly observed.
 store.add("observation",
-    id="obs_sa_crash_001",
-    statement="SA vectorized model-path crashes at init",
-    measured_property="vectorized_chain_correctness",
-    value="crash",
-    governing_intervention="inv_sa_vectorized_001",
-    provenance="directly_observed")
+    id="obs_cache_ttl_hit_rate",
+    investigation_id="inv_cache_ttl",
+    intervention_id="iv_cache_ttl_001",
+    measured_property="cache_hit_rate_at_ttl_300s",
+    value="0.82",
+    conditions="TTL=300s, read-heavy workload, 10k keys",
+    instrument="bench_cache.py hit-rate counter",
+    provenance="analytical",
+    established_scope="single workload shape, 10k keys, TTL=300s",
+    created_at="2026-12-24T10:05:00+00:00")
 
-# Record the knowledge claim with scope
+# What was concluded — scoped, with exclusions, so a later consumer can
+# check whether the finding transfers to their context
 store.add("knowledge_claim",
-    id="kc_sa_vectorized_crash",
-    statement="SA with a model crashes at init for vectorized chains "
-              "because SA.init collapses rng_key_init_model to a single key",
+    id="kc_cache_ttl_hit_rate",
+    version="1",
+    statement="Raising cache TTL from 60s to 300s lifts the hit rate from "
+              "0.54 to 0.82 on the read-heavy workload",
+    knowledge_type="scoped_finding",
     category="empirical",
-    established_scope="numpyro SA with model arg, vectorized chains, "
-                      "num_chains>1; reproduces on PyPI 0.19.0",
-    exclusion_conditions="potential_fn path with user-supplied batched "
-                         "init_params; sequential or parallel chain_method",
-    applicability_conditions="any numpyro SA usage with model + vectorized chains",
-    source_evidence_refs=["obs_sa_crash_001"],
+    established_scope="single workload shape, 10k keys, TTL sweep 60s/300s",
+    claim_scope="cache TTL tuning for read-heavy workloads",
+    source_evidence_refs=["obs_cache_ttl_hit_rate"],
+    derivation_method="investigation",
+    applicability_conditions="read-heavy workloads with similar key-popularity skew",
+    exclusion_conditions="write-heavy or uniform-access workloads; "
+                         "distributed eviction policies",
     adjudication_status="unadjudicated")
 ```
 
-## 2. Preserve and serve via MCP
+`add()` validates each record against the schema and raises `ContractError`
+on a missing required field, an unknown value, or a duplicate id.
 
-Start the MCP server over your knowledge store:
+## Step 2 — Validate the store
+
+```python
+problems = store.validate()
+assert not problems, problems
+```
+
+`validate()` re-checks every record against the schema plus referential
+integrity — dangling `source_evidence_refs`, dangling `supersedes`, and
+claim-version mismatches all surface here.
+
+## Step 3 — Serve the store over MCP
 
 ```bash
 python -m learning_contract.mcp_server ./my_project_knowledge
 ```
 
-Or configure in Claude Code's settings:
+Or configure it for an MCP client:
 
 ```json
 {
@@ -73,99 +125,116 @@ Or configure in Claude Code's settings:
 }
 ```
 
-The server exposes 8 tools:
-- `lc_resolve`, `lc_dependents`, `lc_support`, `lc_filter`, `lc_validate`,
-  `lc_impact` — deterministic access and dependency analysis
-- `lc_consult` — query knowledge about a specific uncertainty
-- `lc_what_do_we_know` — browse knowledge related to a topic
+The server exposes the six deterministic access tools (`lc_resolve`,
+`lc_dependents`, `lc_support`, `lc_filter`, `lc_validate`, `lc_impact`) plus,
+by default, two consultation tools (`lc_consult`, `lc_what_do_we_know`).
+Pass `--no-consultation` to serve only the core six.
 
-## 3. Consult during a subsequent investigation
+The server **holds a snapshot of the store taken at startup** — records
+appended after launch are not visible to a running server. Restart it to
+pick up new records.
 
-When reviewing a new change to the same system, the investigating agent
-can query accumulated knowledge:
+## Step 4 — Consult during a later investigation
 
-```
-lc_consult("What issues exist with SA vectorized chains in numpyro?")
-```
-
-Returns:
-```json
-{
-    "status": "candidates_found",
-    "count": 1,
-    "backend": "embedding",
-    "candidates": [{
-        "claim": {
-            "id": "kc_sa_vectorized_crash",
-            "statement": "SA with a model crashes at init for vectorized chains..."
-        },
-        "score": 0.71,
-        "backend": "embedding",
-        "limitations": {
-            "scope": "numpyro SA with model arg, vectorized chains...",
-            "exclusions": "potential_fn path...",
-            "applicability": "any numpyro SA usage with model + vectorized chains"
-        }
-    }],
-    "caveat": "Scores indicate retrieval relevance, not applicability."
-}
-```
-
-The agent can then verify whether this finding applies to the current context
-and skip redundant investigation if it does.
-
-## 4. Assess impact after a change
-
-When code changes land, use `lc_impact` to trace what's affected:
-
-```
-lc_impact("kc_sa_vectorized_crash")
-```
-
-Returns the dependency graph: which observations, interventions, and downstream
-knowledge applications depend on this claim.
-
-## 5. Selectively revalidate
-
-After a fix lands (e.g., PR #2521 fixes vectorized SA), the agent verifies
-each prior finding against the fix rather than re-investigating from scratch:
-
-- **Unaffected:** findings about other samplers remain valid
-- **Addressed:** the crash finding is now fixed — supersede it
-- **New evidence needed:** test the fix's completeness
-
-## 6. Revise knowledge
+The consultation index is usable directly from Python (this is the same
+index the MCP tools wrap). The default backend is keyword matching — no
+network activity, no extra dependencies; pass `embedding_model="..."`
+to opt into embedding retrieval.
 
 ```python
-# Supersede the crash finding with the fix verification
-store.add("knowledge_claim",
-    id="kc_sa_fix_verified",
-    statement="PR #2521 completely fixes vectorized SA chains. "
-              "All five pre-fix defects are addressed.",
-    category="empirical",
-    established_scope="numpyro SA at commit 46bc7a74",
-    supersedes="kc_sa_vectorized_crash",
-    source_evidence_refs=["obs_fix_verification_001"],
-    adjudication_status="unadjudicated")
+from learning_contract.access import StoreAccessor
+from learning_contract.consultation import ConsultationIndex
+
+acc = StoreAccessor("./my_project_knowledge")
+index = ConsultationIndex(acc)  # keyword backend by default
+
+results = index.consult(
+    "Will raising the cache TTL change the eviction behavior?")
+
+for r in results:
+    print(r["claim"]["id"], "v" + str(r["claim"]["version"]),
+          "score:", r["score"], "backend:", r["backend"])
+    print("  evidence:", r["evidence"]["summary"],
+          "| unresolved:", r["evidence"]["unresolved"])
+    print("  scope:", r["limitations"]["scope"])
+    print("  excludes:", r["limitations"]["exclusions"])
 ```
 
-The superseded claim is excluded from future consultation results.
-`lc_validate` checks that supersession chains are consistent.
+Two things to check before relying on any returned finding: the claim's
+`limitations` (scope/exclusions/applicability) against your current
+context, and `evidence.unresolved` — a claim whose evidence references
+don't resolve is returned with the gap reported rather than hidden.
+Scores indicate retrieval relevance, not applicability.
 
-## The economic mechanism
+The index is built once at construction. If you append records while
+holding an index, call `index.rebuild()` to pick them up (or restart the
+MCP server, per Step 3).
 
-In a controlled study across four successive engineering investigations:
+## Step 5 — Assess impact when the system changes
+
+When code changes land, trace what recorded knowledge depends on the
+changed behavior:
+
+```python
+impact = acc.impact("obs_cache_ttl_hit_rate")
+
+print("completeness:", impact["completeness"])
+for d in impact["direct"]:
+    print("direct:", d["record"]["record_type"], d["record"]["id"],
+          "via", d["via_field"])
+for t in impact["transitive"]:
+    print("transitive:", t["record"]["record_type"], t["record"]["id"],
+          "path:", t["path"])
+```
+
+`impact()` identifies the records that reference a record, directly or
+transitively — it flags candidates for assessment; it does **not** decide
+that they are invalidated. Each flagged claim still needs a human or agent
+judgment against the actual change.
+
+## Step 6 — Revise: supersede rather than delete
+
+After verifying the finding against the change, record the new finding and
+supersede the old one. Never delete or edit in place — stores are append-only.
+
+```python
+store.add("knowledge_claim",
+    id="kc_cache_ttl_hit_rate_v2",
+    version="2",
+    statement="After the eviction-policy change, TTL=300s no longer lifts "
+              "the hit rate (0.61 vs 0.60 at TTL=60s)",
+    knowledge_type="scoped_finding",
+    category="empirical",
+    established_scope="post-eviction-change workload, 10k keys",
+    claim_scope="cache TTL tuning for read-heavy workloads",
+    source_evidence_refs=["obs_cache_ttl_hit_rate_post_change"],
+    derivation_method="investigation",
+    applicability_conditions="read-heavy workloads after the eviction-policy change",
+    exclusion_conditions="pre-change behavior (see kc_cache_ttl_hit_rate)",
+    adjudication_status="unadjudicated",
+    supersedes="kc_cache_ttl_hit_rate")
+```
+
+`store.validate()` confirms the supersession reference resolves. The
+superseded claim is excluded from later `consult()` results (and from
+`lc_consult`), while remaining in the store for replay.
+
+## What it saved us
+
+From our controlled comparison across four successive engineering
+investigations on one codebase (see the caveats above — preliminary,
+n=1 codebase, noisy per-round counts, calls ≠ dollars):
 
 | Round | Fresh investigation | Knowledge-enabled |
 |---|---:|---:|
 | R0: Initial investigation | 56 calls | 36 calls |
 | R1: Verify a fix | 58 calls | 34 calls |
-| R2: Assess a related sampler | 21 calls | 18 calls |
+| R2: Assess a related component | 21 calls | 18 calls |
 | R3: Verify an infrastructure change | 101 calls | 37 calls |
 | **Cumulative** | **236 calls** | **125 calls (47% fewer)** |
 
-Decision quality was equivalent across all rounds. The largest savings
-came from knowledge maintenance — assessing which prior findings remain
-valid after a change, rather than re-investigating everything.
+Decision quality was equivalent across rounds. The largest savings came
+from knowledge maintenance — assessing which prior findings remain valid
+after a change (Steps 5–6), rather than re-investigating from scratch.
 
 **Knowledge reduces the scope of the problem that intelligence needs to solve.**

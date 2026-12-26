@@ -20,11 +20,13 @@ _FIXTURE_DIR = Path(__file__).parent / "fixtures"
 _MINHASH_A = str(_FIXTURE_DIR / "minhash" / "a")
 
 
-async def _run_session(stores: list[str], callback):
+async def _run_session(stores: list[str], callback,
+                       extra_args: list[str] | None = None):
     """Start server, open client session, run callback."""
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "learning_contract.mcp_server"] + stores,
+        args=["-m", "learning_contract.mcp_server"]
+             + (extra_args or []) + stores,
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -48,6 +50,35 @@ class TestConsultationMCPIntegration:
         await _run_session([_MINHASH_A], check)
 
     @pytest.mark.asyncio
+    async def test_consultation_disabled_mode(self):
+        """--no-consultation serves exactly the 6 core tools."""
+        async def check(session):
+            tools = await session.list_tools()
+            names = {t.name for t in tools.tools}
+            assert names == {
+                "lc_resolve", "lc_dependents", "lc_support",
+                "lc_filter", "lc_validate", "lc_impact",
+            }
+            assert "lc_consult" not in names
+            assert "lc_what_do_we_know" not in names
+        await _run_session([_MINHASH_A], check,
+                           extra_args=["--no-consultation"])
+
+    @pytest.mark.asyncio
+    async def test_keyword_backend_disclosed(self):
+        """No --embedding-model flag means keyword retrieval, disclosed."""
+        async def check(session):
+            result = await session.call_tool(
+                "lc_consult",
+                {"uncertainty": "What is the recall at the configured threshold?"})
+            data = json.loads(result.content[0].text)
+            assert data["status"] == "candidates_found"
+            assert data["backend"] == "keyword"
+            for candidate in data["candidates"]:
+                assert candidate["backend"] == "keyword"
+        await _run_session([_MINHASH_A], check)
+
+    @pytest.mark.asyncio
     async def test_consult_returns_valid_json(self):
         """lc_consult returns parseable JSON with the expected structure."""
         async def check(session):
@@ -55,10 +86,13 @@ class TestConsultationMCPIntegration:
                 "lc_consult",
                 {"uncertainty": "What is the recall at the configured threshold?"})
             data = json.loads(result.content[0].text)
-            assert "status" in data
-            assert data["status"] in ("candidates_found", "no_relevant_knowledge")
+            # The MinHash fixture documents recall-at-threshold, so this
+            # query SHOULD retrieve candidates under the default backend
+            assert data["status"] == "candidates_found"
+            assert data["count"] >= 1
             assert "backend" in data
             assert data["backend"] in ("embedding", "keyword")
+            assert "caveat" in data
         await _run_session([_MINHASH_A], check)
 
     @pytest.mark.asyncio
@@ -79,6 +113,24 @@ class TestConsultationMCPIntegration:
                     assert "backend" in candidate
                     assert "limitations" in candidate
                     assert "scope" in candidate["limitations"]
+        await _run_session([_MINHASH_A], check)
+
+    @pytest.mark.asyncio
+    async def test_consult_empty_result_has_required_fields(self):
+        """Empty results still disclose store size, backend, and guidance."""
+        async def check(session):
+            result = await session.call_tool(
+                "lc_consult",
+                {"uncertainty": "quantum entanglement in superconducting circuits",
+                 "top_k": 3})
+            data = json.loads(result.content[0].text)
+            assert data["status"] == "no_relevant_knowledge"
+            assert "claims_indexed" in data
+            assert data["claims_indexed"] > 0
+            assert "backend" in data
+            assert data["backend"] in ("embedding", "keyword")
+            assert "query" in data
+            assert "message" in data
         await _run_session([_MINHASH_A], check)
 
     @pytest.mark.asyncio

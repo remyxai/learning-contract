@@ -126,16 +126,21 @@ def _dispatch(acc: StoreAccessor, name: str, args: dict):
 
 def create_server(directories: list[Path], *,
                   max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE,
-                  enable_consultation: bool = True):
+                  enable_consultation: bool = True,
+                  embedding_model: str | None = None):
     """Create an MCP server wrapping a StoreAccessor.
 
     Uses FastMCP for stable cross-version compatibility.
     Requires the ``mcp`` package (optional dependency).
 
-    When enable_consultation is True (default), adds lc_consult and
-    lc_what_do_we_know tools for uncertainty-triggered knowledge retrieval.
-    Uses sentence-transformers for embeddings if available, falls back to
-    keyword matching otherwise.
+    Args:
+        directories: LC store directories to serve.
+        max_response_size: Maximum JSON response size in bytes.
+        enable_consultation: If True (default), adds lc_consult and
+            lc_what_do_we_know tools for knowledge retrieval.
+        embedding_model: Sentence-transformers model name for semantic
+            search. None (default) uses keyword matching with no network
+            activity. Requires ``learning-contract[consult]`` when set.
     """
     if max_response_size < MIN_RESPONSE_SIZE:
         raise ValueError(
@@ -213,21 +218,20 @@ def create_server(directories: list[Path], *,
     # Add consultation tools if enabled
     if enable_consultation:
         try:
-            _add_consultation_tools(mcp, accessor, max_response_size)
-        except Exception:
-            pass  # Consultation unavailable; core tools still work
+            _add_consultation_tools(mcp, accessor, max_response_size,
+                                     embedding_model=embedding_model)
+        except Exception as e:
+            print(f"[learning-contract] consultation tools unavailable: {e}",
+                  file=sys.stderr)
 
     return mcp
 
 
-def _add_consultation_tools(mcp, accessor, max_response_size: int):
-    """Add optional consultation tools to the MCP server.
-
-    Returns the ConsultationIndex if embeddings loaded, None otherwise.
-    Consultation tools work with keyword fallback if embeddings are unavailable.
-    """
+def _add_consultation_tools(mcp, accessor, max_response_size: int, *,
+                             embedding_model: str | None = None):
+    """Add optional consultation tools to the MCP server."""
     from .consultation import ConsultationIndex
-    index = ConsultationIndex(accessor)
+    index = ConsultationIndex(accessor, embedding_model=embedding_model)
 
     @mcp.tool()
     def lc_consult(uncertainty: str, top_k: int = 5) -> str:
@@ -301,12 +305,20 @@ def main():
         sys.exit(0)
 
     max_size = DEFAULT_MAX_RESPONSE_SIZE
+    embedding_model = None
+    enable_consultation = True
     args = []
     i = 1
     while i < len(sys.argv):
         if sys.argv[i] == "--max-response-size" and i + 1 < len(sys.argv):
             max_size = int(sys.argv[i + 1])
             i += 2
+        elif sys.argv[i] == "--embedding-model" and i + 1 < len(sys.argv):
+            embedding_model = sys.argv[i + 1]
+            i += 2
+        elif sys.argv[i] == "--no-consultation":
+            enable_consultation = False
+            i += 1
         elif not sys.argv[i].startswith("-"):
             args.append(sys.argv[i])
             i += 1
@@ -316,7 +328,12 @@ def main():
     dirs = [Path(a) for a in args]
     if not dirs:
         print("Usage: python -m learning_contract.mcp_server "
-              "/path/to/store [...]", file=sys.stderr)
+              "/path/to/store [...]\n"
+              "Options:\n"
+              "  --embedding-model MODEL  Enable embedding retrieval\n"
+              "  --no-consultation        Disable consultation tools\n"
+              "  --max-response-size N    Max JSON response bytes",
+              file=sys.stderr)
         sys.exit(1)
 
     for d in dirs:
@@ -324,7 +341,12 @@ def main():
             print(f"Not a directory: {d}", file=sys.stderr)
             sys.exit(1)
 
-    server = create_server(dirs, max_response_size=max_size)
+    server = create_server(
+        dirs,
+        max_response_size=max_size,
+        enable_consultation=enable_consultation,
+        embedding_model=embedding_model,
+    )
     server.run(transport="stdio")
 
 

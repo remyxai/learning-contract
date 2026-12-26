@@ -16,25 +16,36 @@ def store_with_claims(tmp_path):
     # Write claims directly as JSONL (Contract.add uses kwargs, not dicts)
     claims = [
         {"record_type": "knowledge_claim", "id": "kc_minmax_recall",
+         "version": "1",
          "statement": "At the recommended settings, recall at the threshold is 40%",
          "category": "empirical",
          "established_scope": "datasketch 2.0.0, threshold=0.8",
          "exclusion_conditions": "other LSH implementations",
          "applicability_conditions": "any MinHashLSH configuration",
+         "source_evidence_refs": ["obs_recall"],
          "adjudication_status": "unadjudicated"},
         {"record_type": "knowledge_claim", "id": "kc_conformal_quantile",
+         "version": "1",
          "statement": "Conformal implementations commonly use the wrong quantile formula",
          "category": "empirical",
          "established_scope": "split conformal in PyTorch",
          "applicability_conditions": "any split conformal implementation",
          "adjudication_status": "unadjudicated"},
         {"record_type": "knowledge_claim", "id": "kc_vectorized_rng",
+         "version": "1",
          "statement": "Vectorized sampling changes the RNG stream but preserves the distribution",
          "category": "empirical",
          "established_scope": "NumPy binomial sampling",
          "applicability_conditions": "any vectorization of sampling procedures",
          "adjudication_status": "unadjudicated"},
+        {"record_type": "knowledge_claim", "id": "kc_unresolved",
+         "version": "1",
+         "statement": "A claim whose source evidence reference cannot be resolved",
+         "category": "empirical",
+         "source_evidence_refs": ["nonexistent_ref"],
+         "adjudication_status": "unadjudicated"},
         {"record_type": "knowledge_claim", "id": "kc_superseded",
+         "version": "1",
          "statement": "This finding has been superseded",
          "category": "empirical",
          "superseded_by": "kc_minmax_recall",
@@ -47,8 +58,13 @@ def store_with_claims(tmp_path):
     obs = [
         {"record_type": "observation", "id": "obs_recall",
          "statement": "measured recall at threshold",
-         "value": "0.399", "measured_property": "at_threshold_recall",
-         "governing_intervention": "exec_1", "provenance": "directly_observed"},
+         "investigation_id": "inv_test", "intervention_id": "exec_1",
+         "measured_property": "at_threshold_recall",
+         "value": "0.399",
+         "conditions": "threshold=0.8, datasketch 2.0.0",
+         "instrument": "MinHashLSH insert+query",
+         "provenance": "actor_reported",
+         "created_at": "2026-12-24T00:00:00+00:00"},
     ]
     with open(store_dir / "observations.jsonl", "w") as f:
         for o in obs:
@@ -68,16 +84,23 @@ def index(accessor):
 
 
 class TestConsultationIndex:
+    def test_default_is_keyword(self, accessor):
+        """ConsultationIndex without embedding_model uses keyword backend."""
+        idx = ConsultationIndex(accessor)
+        assert idx.backend_type == "keyword"
+        # No embedding requested -> no diagnostic note
+        assert idx.backend == "keyword"
+
     def test_excludes_superseded(self, index):
         ids = [c.get("id") for c in index._claims]
         assert "kc_superseded" not in ids
         assert "kc_minmax_recall" in ids
 
     def test_claim_count(self, index):
-        assert index.claim_count == 3  # 4 total minus 1 superseded
+        assert index.claim_count == 4  # 5 total minus 1 superseded
 
     def test_backend_reports_correctly(self, index):
-        assert index.backend in ("embedding", "keyword")
+        assert index.backend == "keyword"
 
     def test_consult_returns_relevant(self, index):
         results = index.consult("What is the recall at the threshold?")
@@ -86,7 +109,7 @@ class TestConsultationIndex:
         top = results[0]
         assert "kc_minmax_recall" in top["claim"]["id"]
         assert top["score"] > 0.3
-        assert top["backend"] in ("embedding", "keyword")
+        assert top["backend"] == "keyword"
 
     def test_consult_returns_limitations(self, index):
         results = index.consult("MinHash recall at threshold")
@@ -104,8 +127,9 @@ class TestConsultationIndex:
         assert len(results) == 0
 
     def test_consult_respects_top_k(self, index):
-        results = index.consult("engineering", top_k=2, min_score=0.0)
-        assert len(results) <= 2
+        results = index.consult(
+            "recall conformal sampling vectorized", top_k=2, min_score=0.0)
+        assert len(results) == 2
 
     def test_consult_empty_store(self, tmp_path):
         store_dir = tmp_path / "empty"
@@ -122,27 +146,60 @@ class TestConsultationIndex:
             f.write(json.dumps({
                 "record_type": "knowledge_claim",
                 "id": "kc_new",
+                "version": "1",
                 "statement": "A brand new finding about optimal transport",
                 "category": "empirical",
                 "adjudication_status": "unadjudicated",
             }) + "\n")
         new_acc = StoreAccessor(store_with_claims)
         new_idx = ConsultationIndex(new_acc)
-        assert new_idx.claim_count == 4
+        assert new_idx.claim_count == 5
         results = new_idx.consult("optimal transport", min_score=0.0)
         ids = [r["claim"]["id"] for r in results]
         assert "kc_new" in ids
 
-    def test_evidence_summary_returned(self, index):
-        """Claims with observations get evidence summaries."""
+    def test_evidence_dict_returned(self, index):
+        """Every result carries a structured evidence dict."""
         results = index.consult("recall at threshold", min_score=0.0)
-        # Find the MinHash claim
+        assert len(results) > 0
         for r in results:
-            if r["claim"]["id"] == "kc_minmax_recall":
-                # Evidence summary may or may not be populated depending
-                # on whether the observation refs resolve
-                assert "evidence_summary" in r
-                break
+            assert set(r["evidence"].keys()) == {
+                "summary", "source_refs", "resolved_count", "unresolved"}
+        # The MinHash claim's observation ref resolves
+        top = next(r for r in results
+                   if r["claim"]["id"] == "kc_minmax_recall")
+        assert top["evidence"]["source_refs"] == ["obs_recall"]
+        assert top["evidence"]["resolved_count"] == 1
+        assert top["evidence"]["unresolved"] == []
+        assert top["evidence"]["summary"]
+        assert "at_threshold_recall" in top["evidence"]["summary"]
+
+    def test_evidence_unresolved_reported(self, index):
+        """Claim refs that don't resolve are reported, not silently dropped."""
+        results = index.consult("unresolved evidence reference", min_score=0.0)
+        r = next(r for r in results if r["claim"]["id"] == "kc_unresolved")
+        assert r["evidence"]["unresolved"] == [
+            {"id": "nonexistent_ref", "error": "unresolved"}]
+        assert r["evidence"]["resolved_count"] == 0
+        assert r["evidence"]["summary"] is None
+
+    def test_claim_version_in_result(self, index):
+        """Results carry the claim's version field."""
+        results = index.consult("recall at the threshold", min_score=0.0)
+        assert len(results) > 0
+        for r in results:
+            assert "version" in r["claim"]
+        top = next(r for r in results
+                   if r["claim"]["id"] == "kc_minmax_recall")
+        assert top["claim"]["version"] == "1"
+
+    def test_source_refs_in_result(self, index):
+        """Results carry the claim's source_evidence_refs."""
+        results = index.consult("recall at the threshold", min_score=0.0)
+        assert len(results) > 0
+        top = next(r for r in results
+                   if r["claim"]["id"] == "kc_minmax_recall")
+        assert top["claim"]["source_evidence_refs"] == ["obs_recall"]
 
 
 class TestKeywordFallback:
@@ -159,6 +216,10 @@ class TestKeywordFallback:
         """When embeddings are unavailable, keyword fallback still works."""
         # Force keyword mode by passing an invalid model name
         idx = ConsultationIndex(accessor, embedding_model="nonexistent")
-        assert idx.backend == "keyword"
+        assert idx.backend_type == "keyword"
+        # The backend property discloses why embeddings didn't activate
+        assert idx.backend.startswith("keyword (")
+        assert "failed" in idx.backend or "not available" in idx.backend
         results = idx.consult("recall threshold", min_score=0.0)
         assert len(results) > 0
+        assert all(r["backend"] == "keyword" for r in results)

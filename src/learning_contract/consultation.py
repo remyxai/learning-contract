@@ -1,10 +1,11 @@
 """Optional consultation module for uncertainty-triggered knowledge retrieval.
 
-Provides embedding-based semantic search over LC knowledge claims,
-accessed through the MCP adapter as lc_consult and lc_what_do_we_know.
+Provides semantic search over LC knowledge claims, accessed through the
+MCP adapter as lc_consult and lc_what_do_we_know.
 
-Requires: learning-contract[consult] (adds sentence-transformers).
-Falls back to keyword matching when embeddings are unavailable.
+Retrieval backends:
+  - keyword (default): no dependencies, no network activity
+  - embedding: requires learning-contract[consult], explicit opt-in
 
 Does not certify applicability. Similarity is a retrieval signal,
 not evidence that a finding transfers to the current context.
@@ -14,7 +15,6 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 
 def _keyword_score(query: str, text: str) -> float:
-    """Simple keyword overlap score (fallback when embeddings unavailable)."""
+    """Simple keyword overlap score (default backend)."""
     query_words = set(re.findall(r'\w{3,}', query.lower()))
     text_words = set(re.findall(r'\w{3,}', text.lower()))
     if not query_words:
@@ -34,21 +34,27 @@ class ConsultationIndex:
     """In-memory index for uncertainty-triggered knowledge consultation.
 
     Builds over non-superseded knowledge claims from a StoreAccessor.
-    Uses embedding similarity when sentence-transformers is available,
-    falls back to keyword matching otherwise.
 
-    The index is built once at construction. Call rebuild() after
+    Backend selection:
+      - ``embedding_model=None`` (default): keyword matching, no network
+        activity, no additional dependencies.
+      - ``embedding_model="all-MiniLM-L6-v2"`` (or any sentence-transformers
+        model): embedding similarity. Requires ``learning-contract[consult]``.
+        The model is loaded locally; no organizational knowledge is transmitted.
+
+    The index is built once at construction. Call ``rebuild()`` after
     adding new claims to the underlying stores.
     """
 
-    def __init__(self, accessor: StoreAccessor,
-                 embedding_model: str = "all-MiniLM-L6-v2"):
+    def __init__(self, accessor: "StoreAccessor",
+                 embedding_model: str | None = None):
         self._accessor = accessor
         self._embedding_model_name = embedding_model
         self._claims: list[dict] = []
-        self._embeddings = None  # numpy array or None
+        self._embeddings = None
         self._model = None
         self._embedding_available = False
+        self._backend_note: str = ""
         self._build()
 
     def _build(self):
@@ -62,15 +68,22 @@ class ConsultationIndex:
         if not self._claims:
             return
 
-        # Try to build embeddings
-        try:
-            self._build_embeddings()
-            self._embedding_available = True
-        except (ImportError, Exception):
-            self._embedding_available = False
+        if self._embedding_model_name is not None:
+            try:
+                self._build_embeddings()
+                self._embedding_available = True
+                self._backend_note = ""
+            except ImportError as e:
+                self._embedding_available = False
+                self._backend_note = (
+                    f"sentence-transformers not available: {e}. "
+                    "Install learning-contract[consult] for embedding retrieval.")
+            except Exception as e:
+                self._embedding_available = False
+                self._backend_note = f"embedding initialization failed: {e}"
 
     def _build_embeddings(self):
-        """Build embedding vectors for all indexed claims."""
+        """Build embedding vectors. Called only when explicitly requested."""
         from sentence_transformers import SentenceTransformer
         import numpy as np
 
@@ -82,7 +95,7 @@ class ConsultationIndex:
             texts, normalize_embeddings=True, show_progress_bar=False)
 
     def _claim_text(self, claim: dict) -> str:
-        """Build the embeddable text for a claim."""
+        """Build the searchable text for a claim."""
         parts = [claim.get("statement", "")]
         scope = claim.get("established_scope",
                           claim.get("scope_conditions", ""))
@@ -103,6 +116,16 @@ class ConsultationIndex:
 
     @property
     def backend(self) -> str:
+        """Active retrieval backend with initialization status."""
+        if self._embedding_available:
+            return "embedding"
+        if self._backend_note:
+            return f"keyword ({self._backend_note})"
+        return "keyword"
+
+    @property
+    def backend_type(self) -> str:
+        """Simple backend type without diagnostics."""
         return "embedding" if self._embedding_available else "keyword"
 
     def consult(self, uncertainty: str, *,
@@ -116,15 +139,14 @@ class ConsultationIndex:
             min_score: Minimum similarity/relevance threshold.
 
         Returns:
-            List of candidate findings, each containing:
-              - claim: the full claim record
-              - score: retrieval score (similarity or keyword overlap)
-              - backend: "embedding" or "keyword"
-              - evidence_summary: concise description of supporting evidence
-              - limitations: scope and exclusion conditions
+            List of candidate findings. Each contains:
+              - claim: identity, statement, version, evidence refs
+              - score: retrieval score (NOT applicability)
+              - backend: active retrieval method
+              - evidence: structured resolution detail
+              - limitations: scope, exclusions, applicability
 
             Empty list if nothing exceeds the threshold.
-            Scores indicate retrieval relevance, NOT applicability.
         """
         if not self._claims:
             return []
@@ -133,27 +155,29 @@ class ConsultationIndex:
         scored.sort(key=lambda x: x[1], reverse=True)
 
         results = []
-        for claim, score in scored[:top_k * 2]:  # oversample then filter
+        for claim, score in scored[:top_k * 2]:
             if score < min_score:
                 continue
             if len(results) >= top_k:
                 break
 
-            # Build evidence summary via StoreAccessor
             claim_id = claim.get("id", claim.get("record_id", ""))
-            evidence_summary = self._get_evidence_summary(claim_id)
+            source_refs = claim.get("source_evidence_refs", [])
+            evidence_detail = self._get_evidence_detail(claim_id, source_refs)
 
             results.append({
                 "claim": {
                     "id": claim_id,
                     "statement": claim.get("statement", ""),
                     "category": claim.get("category", ""),
+                    "version": claim.get("version", ""),
                     "adjudication_status": claim.get(
                         "adjudication_status", ""),
+                    "source_evidence_refs": source_refs,
                 },
                 "score": round(score, 4),
-                "backend": self.backend,
-                "evidence_summary": evidence_summary,
+                "backend": self.backend_type,
+                "evidence": evidence_detail,
                 "limitations": {
                     "scope": claim.get("established_scope",
                                        claim.get("scope_conditions", "")),
@@ -182,28 +206,66 @@ class ConsultationIndex:
         return [(claim, _keyword_score(query, self._claim_text(claim)))
                 for claim in self._claims]
 
-    def _get_evidence_summary(self, claim_id: str) -> str | None:
-        """Get a concise evidence summary for a claim."""
+    def _get_evidence_detail(self, claim_id: str,
+                              source_refs: list) -> dict:
+        """Get structured evidence detail for a claim.
+
+        Returns resolved evidence summaries AND unresolved references
+        so the consumer knows what could and couldn't be traced.
+        """
+        result = {
+            "summary": None,
+            "source_refs": list(source_refs),
+            "resolved_count": 0,
+            "unresolved": [],
+        }
+
         try:
             support = self._accessor.support(claim_id)
+        except KeyError:
+            # Claim not found in support traversal
+            return result
         except Exception:
-            return None
+            # ConflictError or other access issue
+            result["unresolved"].append({
+                "id": claim_id, "error": "support_traversal_failed"})
+            return result
 
         parts = []
-        for obs in support.get("observations", [])[:2]:
-            if isinstance(obs, dict) and "error" not in obs:
-                prop = obs.get("measured_property",
-                               obs.get("statement", ""))
-                val = obs.get("value",
-                              obs.get("measurement_value", ""))
-                if prop:
-                    parts.append(f"{prop}: {val}" if val else str(prop))
+        resolved = 0
 
-        for ev in support.get("evidence", [])[:2]:
-            if isinstance(ev, dict) and "error" not in ev:
-                desc = ev.get("description",
-                              ev.get("artifact_path", ""))
-                if desc:
-                    parts.append(str(desc)[:100])
+        # Check observations
+        for obs in support.get("observations", []):
+            if isinstance(obs, dict):
+                if "error" in obs:
+                    result["unresolved"].append({
+                        "id": obs.get("id", "unknown"),
+                        "error": obs["error"],
+                    })
+                else:
+                    resolved += 1
+                    prop = obs.get("measured_property",
+                                   obs.get("statement", ""))
+                    val = obs.get("value",
+                                  obs.get("measurement_value", ""))
+                    if prop:
+                        parts.append(f"{prop}: {val}" if val else str(prop))
 
-        return " | ".join(parts) if parts else None
+        # Check evidence artifacts
+        for ev in support.get("evidence", []):
+            if isinstance(ev, dict):
+                if "error" in ev:
+                    result["unresolved"].append({
+                        "id": ev.get("id", "unknown"),
+                        "error": ev["error"],
+                    })
+                else:
+                    resolved += 1
+                    desc = ev.get("description",
+                                  ev.get("artifact_path", ""))
+                    if desc:
+                        parts.append(str(desc)[:100])
+
+        result["summary"] = " | ".join(parts) if parts else None
+        result["resolved_count"] = resolved
+        return result
