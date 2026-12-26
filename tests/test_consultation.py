@@ -242,3 +242,72 @@ class TestKeywordFallback:
         results = idx.consult("recall threshold", min_score=0.0)
         assert len(results) > 0
         assert all(r["backend"] == "keyword" for r in results)
+
+
+class TestRetrievalVerification:
+    def test_offline_embedding_or_fallback(self, accessor):
+        """Requesting an embedding model never downloads anything.
+
+        With ``local_files_only=True`` the index either uses the cached
+        model (embedding backend) or falls back to keyword matching with a
+        diagnostic — the model is NOT required to be cached.
+        """
+        pytest.importorskip("sentence_transformers")
+        idx = ConsultationIndex(accessor,
+                                embedding_model="all-MiniLM-L6-v2")
+        if idx.backend_type == "embedding":
+            # Model was available locally: embedding retrieval is live.
+            results = idx.consult("recall threshold", min_score=0.0)
+            assert len(results) > 0
+            assert all(r["backend"] == "embedding" for r in results)
+        else:
+            # Not cached: keyword fallback with a diagnostic note.
+            assert idx.backend.startswith("keyword (")
+            assert "not available locally" in idx.backend
+            results = idx.consult("recall threshold", min_score=0.0)
+            assert len(results) > 0
+            assert all(r["backend"] == "keyword" for r in results)
+
+    def test_conflicting_records_excluded(self, tmp_path):
+        """Claims with the same ID but conflicting content across stores are
+        ambiguous; StoreAccessor.filter excludes them and ConsultationIndex
+        inherits that behavior."""
+        def write_claim(store_dir, statement, extra_id=None):
+            store_dir.mkdir(parents=True, exist_ok=True)
+            claims = [{"record_type": "knowledge_claim",
+                       "id": "kc_conflict",
+                       "version": "1",
+                       "statement": statement,
+                       "category": "empirical",
+                       "adjudication_status": "unadjudicated"}]
+            if extra_id:
+                claims.append({"record_type": "knowledge_claim",
+                               "id": extra_id,
+                               "version": "1",
+                               "statement": "A distinct finding about "
+                                            "optimal transport maps",
+                               "category": "empirical",
+                               "adjudication_status": "unadjudicated"})
+            with open(store_dir / "knowledge_claims.jsonl", "w") as f:
+                for c in claims:
+                    f.write(json.dumps(c) + "\n")
+
+        store_a = tmp_path / "store_a"
+        store_b = tmp_path / "store_b"
+        # Same claim ID, different content -> cross-store conflict.
+        write_claim(store_a, "Statement from store A", extra_id="kc_distinct")
+        write_claim(store_b, "Statement from store B")
+
+        acc = StoreAccessor(store_a, store_b)
+        assert "kc_conflict" in acc._ambiguous_ids
+        assert acc.filter("knowledge_claim", id="kc_conflict") == []
+
+        idx = ConsultationIndex(acc)
+        indexed_ids = [c["id"] for c in idx._claims]
+        assert "kc_conflict" not in indexed_ids
+        assert "kc_distinct" in indexed_ids
+
+        results = idx.consult("statement from store", min_score=0.0)
+        assert all(r["claim"]["id"] != "kc_conflict" for r in results)
+        distinct = [r for r in results if r["claim"]["id"] == "kc_distinct"]
+        assert distinct, "non-conflicting claim still retrievable"

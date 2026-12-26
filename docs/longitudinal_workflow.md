@@ -16,10 +16,11 @@ reads a file — including through the optional `lc_consult` tool when
 consultation is enabled.
 
 The measured benefit in our own use is real but **preliminary**: it comes
-from a **single codebase** and a small number of investigation rounds, and
-round-to-round token counts vary a lot (R0 differed from R3 by roughly 2×
-before any knowledge was involved), so a single round is a noisy estimate.
-Treat the savings figure below as one data point, not a benchmark. Two
+from a **single codebase** and a small number of investigation rounds. R0
+showed approximately 36% fewer tool calls for the knowledge arm before any
+accumulated knowledge was available, establishing a baseline variability that
+must be considered when interpreting subsequent rounds. Treat the savings
+figure below as one data point, not a benchmark. Two
 caveats when generalizing it: the tables count **tool calls, not dollars**
 (token mix and per-call cost differ across rounds), and the comparison
 assumes findings stay in scope — a stale or wrong claim costs investigation
