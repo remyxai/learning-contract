@@ -250,14 +250,14 @@ def _add_consultation_tools(mcp, accessor, max_response_size: int, *,
         """
         results = index.consult(uncertainty, top_k=top_k)
         if not results:
-            return json.dumps({
+            return _bounded_json({
                 "status": "no_relevant_knowledge",
                 "query": uncertainty,
                 "claims_indexed": index.claim_count,
                 "backend": index.backend,
                 "message": "No prior knowledge found above the relevance "
                            "threshold. Proceed with fresh investigation.",
-            })
+            }, max_response_size)
         return _bounded_json({
             "status": "candidates_found",
             "count": len(results),
@@ -279,13 +279,13 @@ def _add_consultation_tools(mcp, accessor, max_response_size: int, *,
         """
         results = index.consult(topic, top_k=10, min_score=0.2)
         if not results:
-            return json.dumps({
+            return _bounded_json({
                 "status": "no_related_knowledge",
                 "topic": topic,
                 "claims_indexed": index.claim_count,
                 "backend": index.backend,
                 "message": "No recorded knowledge related to this topic.",
-            })
+            }, max_response_size)
         return _bounded_json({
             "status": "related_knowledge_found",
             "count": len(results),

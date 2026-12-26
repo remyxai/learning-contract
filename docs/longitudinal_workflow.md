@@ -20,7 +20,7 @@ from a **single codebase** and a small number of investigation rounds, and
 round-to-round token counts vary a lot (R0 differed from R3 by roughly 2×
 before any knowledge was involved), so a single round is a noisy estimate.
 Treat the savings figure below as one data point, not a benchmark. Two
-caveats when generalizing it: the tables count **model calls, not dollars**
+caveats when generalizing it: the tables count **tool calls, not dollars**
 (token mix and per-call cost differ across rounds), and the comparison
 assumes findings stay in scope — a stale or wrong claim costs investigation
 time to catch, which is why the revision step below is part of the loop, not
@@ -166,9 +166,19 @@ context, and `evidence.unresolved` — a claim whose evidence references
 don't resolve is returned with the gap reported rather than hidden.
 Scores indicate retrieval relevance, not applicability.
 
-The index is built once at construction. If you append records while
-holding an index, call `index.rebuild()` to pick them up (or restart the
-MCP server, per Step 3).
+The index is built once at construction, over the snapshot its
+`StoreAccessor` took at *its* construction. Appending records to the
+underlying store does not refresh that snapshot, so `index.rebuild()`
+re-filters the same stale records — it does not reload from disk. To pick
+up newly appended records, construct a fresh `StoreAccessor` and a fresh
+`ConsultationIndex` over it (or restart the MCP server, per Step 3):
+
+```python
+acc = StoreAccessor("./my_project_knowledge")   # fresh snapshot from disk
+index = ConsultationIndex(acc)
+```
+
+For a complete executable version, see `examples/longitudinal_workflow.py`.
 
 ## Step 5 — Assess impact when the system changes
 
@@ -196,8 +206,26 @@ judgment against the actual change.
 
 After verifying the finding against the change, record the new finding and
 supersede the old one. Never delete or edit in place — stores are append-only.
+Records must be created in dependency order (Step 1), so the replacement
+observation is recorded **before** the v2 claim that references it —
+otherwise `source_evidence_refs` dangles and `validate()` fails.
 
 ```python
+# What was measured after the change (recorded before the v2 claim that
+# cites it)
+store.add("observation",
+    id="obs_cache_ttl_hit_rate_post_change",
+    investigation_id="inv_cache_ttl",
+    intervention_id="iv_cache_ttl_001",
+    measured_property="cache_hit_rate_at_ttl_300s_post_eviction_change",
+    value="0.61",
+    conditions="post eviction-policy change, TTL=300s, read-heavy "
+               "workload, 10k keys",
+    instrument="bench_cache.py hit-rate counter",
+    provenance="analytical",
+    established_scope="post-eviction-change workload, 10k keys, TTL=300s",
+    created_at="2026-12-24T16:00:00+00:00")
+
 store.add("knowledge_claim",
     id="kc_cache_ttl_hit_rate_v2",
     version="2",

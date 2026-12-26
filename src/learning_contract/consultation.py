@@ -40,7 +40,11 @@ class ConsultationIndex:
         activity, no additional dependencies.
       - ``embedding_model="all-MiniLM-L6-v2"`` (or any sentence-transformers
         model): embedding similarity. Requires ``learning-contract[consult]``.
-        The model is loaded locally; no organizational knowledge is transmitted.
+        The model is loaded with ``local_files_only=True`` — nothing is
+        downloaded implicitly. Pre-download the model (or pass a local
+        path); if it is not available locally the index falls back to
+        keyword matching with a diagnostic in ``backend``. No
+        organizational knowledge is transmitted.
 
     The index is built once at construction. Call ``rebuild()`` after
     adding new claims to the underlying stores.
@@ -83,12 +87,29 @@ class ConsultationIndex:
                 self._backend_note = f"embedding initialization failed: {e}"
 
     def _build_embeddings(self):
-        """Build embedding vectors. Called only when explicitly requested."""
+        """Build embedding vectors. Called only when explicitly requested.
+
+        The model is loaded with ``local_files_only=True``: no implicit
+        downloads. If the model is not in the local cache, loading fails
+        and the index falls back to keyword matching with a note explaining
+        how to make the model available.
+        """
         from sentence_transformers import SentenceTransformer
         import numpy as np
 
         if self._model is None:
-            self._model = SentenceTransformer(self._embedding_model_name)
+            try:
+                self._model = SentenceTransformer(
+                    self._embedding_model_name, local_files_only=True)
+            except Exception as e:
+                raise RuntimeError(
+                    f"embedding model '{self._embedding_model_name}' is not "
+                    "available locally and learning-contract never downloads "
+                    "models implicitly. Pre-download it (e.g. python -c "
+                    "\"from sentence_transformers import SentenceTransformer; "
+                    f"SentenceTransformer('{self._embedding_model_name}')\" ) "
+                    "or point embedding_model at a local model path."
+                ) from e
 
         texts = [self._claim_text(c) for c in self._claims]
         self._embeddings = self._model.encode(
@@ -265,6 +286,17 @@ class ConsultationIndex:
                                   ev.get("artifact_path", ""))
                     if desc:
                         parts.append(str(desc)[:100])
+
+        # Check interventions
+        for iv in support.get("interventions", []):
+            if isinstance(iv, dict):
+                if "error" in iv:
+                    result["unresolved"].append({
+                        "id": iv.get("id", "unknown"),
+                        "error": iv["error"],
+                    })
+                else:
+                    resolved += 1
 
         result["summary"] = " | ".join(parts) if parts else None
         result["resolved_count"] = resolved

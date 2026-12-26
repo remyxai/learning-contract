@@ -70,6 +70,24 @@ def store_with_claims(tmp_path):
         for o in obs:
             f.write(json.dumps(o) + "\n")
 
+    # The observation's intervention_id must resolve — support() reports a
+    # dangling intervention as an error, which would surface in
+    # evidence.unresolved.
+    iv = [
+        {"record_type": "intervention", "id": "exec_1",
+         "investigation_id": "inv_test",
+         "name": "direct_execution: MinHashLSH recall measurement",
+         "intended_purpose": "measure recall at the configured threshold",
+         "fidelity": 1,
+         "execution_status": "executed",
+         "actual_result": {"returncode": 0},
+         "created_at": "2026-12-23T00:00:00+00:00",
+         "outcome_available_at": "2026-12-23T00:05:00+00:00"},
+    ]
+    with open(store_dir / "interventions.jsonl", "w") as f:
+        for i in iv:
+            f.write(json.dumps(i) + "\n")
+
     return store_dir
 
 
@@ -165,11 +183,12 @@ class TestConsultationIndex:
         for r in results:
             assert set(r["evidence"].keys()) == {
                 "summary", "source_refs", "resolved_count", "unresolved"}
-        # The MinHash claim's observation ref resolves
+        # The MinHash claim's observation ref resolves (plus the
+        # observation's backing intervention, also counted)
         top = next(r for r in results
                    if r["claim"]["id"] == "kc_minmax_recall")
         assert top["evidence"]["source_refs"] == ["obs_recall"]
-        assert top["evidence"]["resolved_count"] == 1
+        assert top["evidence"]["resolved_count"] == 2
         assert top["evidence"]["unresolved"] == []
         assert top["evidence"]["summary"]
         assert "at_threshold_recall" in top["evidence"]["summary"]
