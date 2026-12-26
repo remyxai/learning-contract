@@ -245,28 +245,26 @@ class TestKeywordFallback:
 
 
 class TestRetrievalVerification:
-    def test_offline_embedding_or_fallback(self, accessor):
+    def test_offline_embedding_succeeds_when_cached(self, accessor):
         """Requesting an embedding model never downloads anything.
 
         With ``local_files_only=True`` the index either uses the cached
-        model (embedding backend) or falls back to keyword matching with a
-        diagnostic — the model is NOT required to be cached.
+        model (embedding backend) or falls back to keyword matching — the
+        model is NOT downloaded.  In environments where sentence-transformers
+        is installed AND ``all-MiniLM-L6-v2`` is already in the local HF
+        cache (as in the consultation CI job, which has the model cached from
+        the consultation index usage), embedding retrieval must SUCCEED —
+        silent fallback to keyword is a failure here, not an accommodation.
         """
         pytest.importorskip("sentence_transformers")
         idx = ConsultationIndex(accessor,
                                 embedding_model="all-MiniLM-L6-v2")
-        if idx.backend_type == "embedding":
-            # Model was available locally: embedding retrieval is live.
-            results = idx.consult("recall threshold", min_score=0.0)
-            assert len(results) > 0
-            assert all(r["backend"] == "embedding" for r in results)
-        else:
-            # Not cached: keyword fallback with a diagnostic note.
-            assert idx.backend.startswith("keyword (")
-            assert "not available locally" in idx.backend
-            results = idx.consult("recall threshold", min_score=0.0)
-            assert len(results) > 0
-            assert all(r["backend"] == "keyword" for r in results)
+        # The model must load from the local cache — no network, no fallback.
+        assert idx.backend_type == "embedding", (
+            f"expected embedding backend from local cache, got: {idx.backend}")
+        results = idx.consult("recall threshold", min_score=0.0)
+        assert len(results) > 0
+        assert all(r["backend"] == "embedding" for r in results)
 
     def test_conflicting_records_excluded(self, tmp_path):
         """Claims with the same ID but conflicting content across stores are

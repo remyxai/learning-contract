@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Executable longitudinal knowledge workflow: acquire → consult → impact → revise.
+"""Executable longitudinal knowledge workflow: acquire → consult → impact → revalidate → revise.
 
 Walks the full knowledge lifecycle from docs/longitudinal_workflow.md against
 a temporary store.  The "experiment" is a deterministic in-process cache
 simulation: a seeded workload is replayed at two TTLs, the eviction policy is
 changed, and the workload is replayed again.  Every observation value below is
-the actual output of that simulation — nothing is hardcoded.
+the actual output of that simulation — nothing is hardcoded, and every
+timestamp is the actual moment the record was created.
 
 1. Run the pre-change simulation (two TTLs) and record the intervention,
    observations, and knowledge claim backed by the measured hit rates.
 2. Validate the store.
 3. Consult the store via ConsultationIndex (keyword backend, no network).
 4. Assess impact on the observation when the system changes.
-5. Run the post-change simulation (same workload, FIFO eviction) and record a
-   new intervention + observation; supersede the v1 claim with a v2 backed by
-   the new measurement.
+5. Run the post-change simulation (same workload, FIFO eviction) — this
+   revalidation happens AFTER consultation and impact assessment, so the
+   consult/impact steps above run with only pre-change knowledge — then
+   record a new intervention + observation; supersede the v1 claim with a v2
+   backed by the new measurement.
 6. Re-consult through a FRESH StoreAccessor + ConsultationIndex and confirm
    the superseded claim is excluded.
 
 This is the script run in CI (`.github/workflows/ci.yml`, integration job).
 """
+import datetime
 import random
 from pathlib import Path
 from tempfile import mkdtemp
@@ -31,6 +35,11 @@ from learning_contract.consultation import ConsultationIndex
 SEED = 20261224
 N_ACCESSES = 2000
 N_KEYS = 50
+
+
+def utc_now_iso() -> str:
+    """The actual moment of execution, as an ISO-8601 UTC timestamp."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
 def simulate_cache(keys, ttl_seconds, eviction="lru"):
@@ -63,29 +72,24 @@ def generate_workload():
 
 
 def main() -> int:
-    # ---- Step 0: run the actual experiment -------------------------------
-    workload = generate_workload()
-
-    hit_rate_60s = simulate_cache(workload, ttl_seconds=60, eviction="lru")
-    hit_rate_300s = simulate_cache(workload, ttl_seconds=300, eviction="lru")
-    # The "system change": the eviction policy is switched to FIFO, and the
-    # same workload is replayed at the long TTL.
-    hit_rate_post_change = simulate_cache(workload, ttl_seconds=300,
-                                          eviction="fifo")
-
-    for label, rate in (("TTL=60s (LRU)", hit_rate_60s),
-                        ("TTL=300s (LRU)", hit_rate_300s),
-                        ("TTL=300s (FIFO, post-change)", hit_rate_post_change)):
-        print(f"Measured cache hit rate, {label}: {rate:.4f}")
-
-    for rate in (hit_rate_60s, hit_rate_300s, hit_rate_post_change):
-        assert 0.0 <= rate <= 1.0, f"hit rate out of range: {rate}"
-
     store_dir = Path(mkdtemp(prefix="lc_longitudinal_"))
     store = Contract(store_dir, create=True)
 
     conditions = (f"TTL sweep, zipf-skewed workload, {N_KEYS} keys, "
                   f"{N_ACCESSES} accesses, seed={SEED}")
+
+    # ---- Step 0 (pre-change): run the pre-change simulation ---------------
+    workload = generate_workload()
+
+    hit_rate_60s = simulate_cache(workload, ttl_seconds=60, eviction="lru")
+    hit_rate_300s = simulate_cache(workload, ttl_seconds=300, eviction="lru")
+
+    for label, rate in (("TTL=60s (LRU)", hit_rate_60s),
+                        ("TTL=300s (LRU)", hit_rate_300s)):
+        print(f"Measured cache hit rate, {label}: {rate:.4f}")
+
+    for rate in (hit_rate_60s, hit_rate_300s):
+        assert 0.0 <= rate <= 1.0, f"hit rate out of range: {rate}"
 
     # ---- Step 1: acquire an evidence-backed finding ----------------------
     # execution_provenance is "directly_observed" because this process actually
@@ -102,8 +106,8 @@ def main() -> int:
               actual_result={"returncode": 0,
                              "hit_rate_ttl_60s": round(hit_rate_60s, 4),
                              "hit_rate_ttl_300s": round(hit_rate_300s, 4)},
-              created_at="2026-12-24T10:00:00+00:00",
-              outcome_available_at="2026-12-24T10:05:00+00:00")
+              created_at=utc_now_iso(),
+              outcome_available_at=utc_now_iso())
 
     store.add("observation",
               id="obs_cache_ttl_hit_rate_60s",
@@ -116,7 +120,7 @@ def main() -> int:
               provenance="directly_observed",
               established_scope=f"single workload shape, {N_KEYS} keys, "
                                 f"TTL=60s, seed={SEED}",
-              created_at="2026-12-24T10:05:00+00:00")
+              created_at=utc_now_iso())
 
     store.add("observation",
               id="obs_cache_ttl_hit_rate_300s",
@@ -129,7 +133,7 @@ def main() -> int:
               provenance="directly_observed",
               established_scope=f"single workload shape, {N_KEYS} keys, "
                                 f"TTL=300s, seed={SEED}",
-              created_at="2026-12-24T10:05:00+00:00")
+              created_at=utc_now_iso())
 
     store.add("knowledge_claim",
               id="kc_cache_ttl_hit_rate",
@@ -156,6 +160,8 @@ def main() -> int:
     assert not problems, f"store validation failed: {problems}"
 
     # ---- Steps 3-4: consult, then assess impact --------------------------
+    # Both of these run with only pre-change knowledge: the post-change
+    # simulation has not executed yet.
     acc = StoreAccessor(store_dir)
     index = ConsultationIndex(acc)  # keyword backend: no network, no extras
 
@@ -178,11 +184,19 @@ def main() -> int:
     print(f"Impact: {len(impact['direct'])} direct dependent(s) "
           f"(completeness={impact['completeness']})")
 
-    # ---- Step 5: revise — supersede rather than delete --------------------
-    # The post-change intervention ran the replayed workload, so it too is
-    # directly observed.  The replacement observation is recorded BEFORE the
-    # v2 claim that references it (dependency order), so the reference never
-    # dangles.
+    # ---- Step 5: revalidate — run the post-change simulation, then revise -
+    # The "system change": the eviction policy is switched to FIFO, and the
+    # same workload is replayed at the long TTL.  The post-change intervention
+    # ran the replayed workload, so it too is directly observed.  The
+    # replacement observation is recorded BEFORE the v2 claim that references
+    # it (dependency order), so the reference never dangles.
+    hit_rate_post_change = simulate_cache(workload, ttl_seconds=300,
+                                          eviction="fifo")
+    print(f"Measured cache hit rate, TTL=300s (FIFO, post-change): "
+          f"{hit_rate_post_change:.4f}")
+    assert 0.0 <= hit_rate_post_change <= 1.0, (
+        f"hit rate out of range: {hit_rate_post_change}")
+
     store.add("intervention",
               id="iv_eviction_change_002",
               investigation_id="inv_cache_ttl",
@@ -195,8 +209,8 @@ def main() -> int:
               actual_result={"returncode": 0,
                              "hit_rate_ttl_300s_post_change":
                                  round(hit_rate_post_change, 4)},
-              created_at="2026-12-24T15:55:00+00:00",
-              outcome_available_at="2026-12-24T16:00:00+00:00")
+              created_at=utc_now_iso(),
+              outcome_available_at=utc_now_iso())
 
     store.add("observation",
               id="obs_cache_ttl_hit_rate_post_change",
@@ -209,7 +223,7 @@ def main() -> int:
               provenance="directly_observed",
               established_scope=f"post-eviction-change workload, {N_KEYS} "
                                 f"keys, TTL=300s, seed={SEED}",
-              created_at="2026-12-24T16:00:00+00:00")
+              created_at=utc_now_iso())
 
     store.add("knowledge_claim",
               id="kc_cache_ttl_hit_rate_v2",
@@ -222,7 +236,8 @@ def main() -> int:
               established_scope=f"post-eviction-change workload, {N_KEYS} "
                                 f"keys, seed={SEED}",
               claim_scope="cache TTL tuning for read-heavy workloads",
-              source_evidence_refs=["obs_cache_ttl_hit_rate_post_change"],
+              source_evidence_refs=["obs_cache_ttl_hit_rate_60s",
+                                    "obs_cache_ttl_hit_rate_post_change"],
               derivation_method="investigation",
               applicability_conditions="read-heavy workloads after the "
                                        "eviction-policy change",
