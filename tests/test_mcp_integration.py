@@ -54,10 +54,14 @@ class TestMCPIntegration:
         async def check(session):
             tools = await session.list_tools()
             names = {t.name for t in tools.tools}
-            assert names == {
+            # Core 6 tools always present
+            assert {
                 "lc_resolve", "lc_dependents", "lc_support",
                 "lc_filter", "lc_validate", "lc_impact",
-            }
+            }.issubset(names)
+            # Consultation tools present when enabled (default)
+            assert "lc_consult" in names
+            assert "lc_what_do_we_know" in names
         await _run_session([_MINHASH_A], check)
 
     @pytest.mark.asyncio

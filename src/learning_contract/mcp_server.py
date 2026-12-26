@@ -4,7 +4,15 @@
 Exposes the six StoreAccessor operations as MCP tools:
   lc_resolve, lc_dependents, lc_support, lc_filter, lc_validate, lc_impact
 
+Plus two optional consultation tools (enabled by default):
+  lc_consult — query knowledge about a specific engineering uncertainty
+  lc_what_do_we_know — browse knowledge related to a broad topic
+
+Consultation uses sentence-transformers for semantic search when available,
+falling back to keyword matching otherwise.
+
 Requires: learning-contract[mcp] (pip install learning-contract[mcp])
+Optional: learning-contract[consult] (adds sentence-transformers for embeddings)
 
 Usage:
     python -m learning_contract.mcp_server /path/to/store1 [/path/to/store2 ...]
@@ -117,11 +125,17 @@ def _dispatch(acc: StoreAccessor, name: str, args: dict):
 
 
 def create_server(directories: list[Path], *,
-                  max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE):
+                  max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE,
+                  enable_consultation: bool = True):
     """Create an MCP server wrapping a StoreAccessor.
 
     Uses FastMCP for stable cross-version compatibility.
     Requires the ``mcp`` package (optional dependency).
+
+    When enable_consultation is True (default), adds lc_consult and
+    lc_what_do_we_know tools for uncertainty-triggered knowledge retrieval.
+    Uses sentence-transformers for embeddings if available, falls back to
+    keyword matching otherwise.
     """
     if max_response_size < MIN_RESPONSE_SIZE:
         raise ValueError(
@@ -196,7 +210,88 @@ def create_server(directories: list[Path], *,
             raise ValueError(json.dumps(
                 {"error": "conflict", "detail": str(e)}))
 
+    # Add consultation tools if enabled
+    if enable_consultation:
+        try:
+            _add_consultation_tools(mcp, accessor, max_response_size)
+        except Exception:
+            pass  # Consultation unavailable; core tools still work
+
     return mcp
+
+
+def _add_consultation_tools(mcp, accessor, max_response_size: int):
+    """Add optional consultation tools to the MCP server.
+
+    Returns the ConsultationIndex if embeddings loaded, None otherwise.
+    Consultation tools work with keyword fallback if embeddings are unavailable.
+    """
+    from .consultation import ConsultationIndex
+    index = ConsultationIndex(accessor)
+
+    @mcp.tool()
+    def lc_consult(uncertainty: str, top_k: int = 5) -> str:
+        """Consult accumulated knowledge about a specific engineering uncertainty.
+
+        Use when you've identified a specific question during an investigation
+        and want to know if the organization has prior relevant experience.
+
+        Returns candidate prior findings with scope conditions, evidence
+        references, and limitations. Empty if nothing exceeds the relevance
+        threshold.
+
+        Retrieval scores indicate relevance, NOT applicability. Always
+        verify scope conditions match your current context before relying
+        on any returned finding.
+        """
+        results = index.consult(uncertainty, top_k=top_k)
+        if not results:
+            return json.dumps({
+                "status": "no_relevant_knowledge",
+                "query": uncertainty,
+                "claims_indexed": index.claim_count,
+                "backend": index.backend,
+                "message": "No prior knowledge found above the relevance "
+                           "threshold. Proceed with fresh investigation.",
+            })
+        return _bounded_json({
+            "status": "candidates_found",
+            "count": len(results),
+            "backend": index.backend,
+            "claims_indexed": index.claim_count,
+            "candidates": results,
+            "caveat": "These are prior findings from other investigations. "
+                      "Scores indicate retrieval relevance, not applicability. "
+                      "Verify scope conditions match your current context.",
+        }, max_response_size)
+
+    @mcp.tool()
+    def lc_what_do_we_know(topic: str) -> str:
+        """Browse what the organization knows about a broad topic.
+
+        Use for orientation early in an investigation, before identifying
+        specific uncertainties. Returns a broader set of potentially related
+        findings at a lower relevance threshold.
+        """
+        results = index.consult(topic, top_k=10, min_score=0.2)
+        if not results:
+            return json.dumps({
+                "status": "no_related_knowledge",
+                "topic": topic,
+                "claims_indexed": index.claim_count,
+                "backend": index.backend,
+                "message": "No recorded knowledge related to this topic.",
+            })
+        return _bounded_json({
+            "status": "related_knowledge_found",
+            "count": len(results),
+            "backend": index.backend,
+            "candidates": results,
+            "caveat": "Broad orientation view. Use lc_consult with specific "
+                      "uncertainties for targeted retrieval.",
+        }, max_response_size)
+
+    return index
 
 
 def main():
