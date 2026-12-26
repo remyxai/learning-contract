@@ -4,7 +4,15 @@
 Exposes the six StoreAccessor operations as MCP tools:
   lc_resolve, lc_dependents, lc_support, lc_filter, lc_validate, lc_impact
 
+Plus two optional consultation tools (enabled by default):
+  lc_consult — query knowledge about a specific engineering uncertainty
+  lc_what_do_we_know — browse knowledge related to a broad topic
+
+Consultation uses sentence-transformers for semantic search when available,
+falling back to keyword matching otherwise.
+
 Requires: learning-contract[mcp] (pip install learning-contract[mcp])
+Optional: learning-contract[consult] (adds sentence-transformers for embeddings)
 
 Usage:
     python -m learning_contract.mcp_server /path/to/store1 [/path/to/store2 ...]
@@ -117,11 +125,22 @@ def _dispatch(acc: StoreAccessor, name: str, args: dict):
 
 
 def create_server(directories: list[Path], *,
-                  max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE):
+                  max_response_size: int = DEFAULT_MAX_RESPONSE_SIZE,
+                  enable_consultation: bool = True,
+                  embedding_model: str | None = None):
     """Create an MCP server wrapping a StoreAccessor.
 
     Uses FastMCP for stable cross-version compatibility.
     Requires the ``mcp`` package (optional dependency).
+
+    Args:
+        directories: LC store directories to serve.
+        max_response_size: Maximum JSON response size in bytes.
+        enable_consultation: If True (default), adds lc_consult and
+            lc_what_do_we_know tools for knowledge retrieval.
+        embedding_model: Sentence-transformers model name for semantic
+            search. None (default) uses keyword matching with no network
+            activity. Requires ``learning-contract[consult]`` when set.
     """
     if max_response_size < MIN_RESPONSE_SIZE:
         raise ValueError(
@@ -196,7 +215,87 @@ def create_server(directories: list[Path], *,
             raise ValueError(json.dumps(
                 {"error": "conflict", "detail": str(e)}))
 
+    # Add consultation tools if enabled
+    if enable_consultation:
+        try:
+            _add_consultation_tools(mcp, accessor, max_response_size,
+                                     embedding_model=embedding_model)
+        except Exception as e:
+            print(f"[learning-contract] consultation tools unavailable: {e}",
+                  file=sys.stderr)
+
     return mcp
+
+
+def _add_consultation_tools(mcp, accessor, max_response_size: int, *,
+                             embedding_model: str | None = None):
+    """Add optional consultation tools to the MCP server."""
+    from .consultation import ConsultationIndex
+    index = ConsultationIndex(accessor, embedding_model=embedding_model)
+
+    @mcp.tool()
+    def lc_consult(uncertainty: str, top_k: int = 5) -> str:
+        """Consult accumulated knowledge about a specific engineering uncertainty.
+
+        Use when you've identified a specific question during an investigation
+        and want to know if the organization has prior relevant experience.
+
+        Returns candidate prior findings with scope conditions, evidence
+        references, and limitations. Empty if nothing exceeds the relevance
+        threshold.
+
+        Retrieval scores indicate relevance, NOT applicability. Always
+        verify scope conditions match your current context before relying
+        on any returned finding.
+        """
+        results = index.consult(uncertainty, top_k=top_k)
+        if not results:
+            return _bounded_json({
+                "status": "no_relevant_knowledge",
+                "query": uncertainty,
+                "claims_indexed": index.claim_count,
+                "backend": index.backend,
+                "message": "No prior knowledge found above the relevance "
+                           "threshold. Proceed with fresh investigation.",
+            }, max_response_size)
+        return _bounded_json({
+            "status": "candidates_found",
+            "count": len(results),
+            "backend": index.backend,
+            "claims_indexed": index.claim_count,
+            "candidates": results,
+            "caveat": "These are prior findings from other investigations. "
+                      "Scores indicate retrieval relevance, not applicability. "
+                      "Verify scope conditions match your current context.",
+        }, max_response_size)
+
+    @mcp.tool()
+    def lc_what_do_we_know(topic: str) -> str:
+        """Browse what the organization knows about a broad topic.
+
+        Use for orientation early in an investigation, before identifying
+        specific uncertainties. Returns a broader set of potentially related
+        findings at a lower relevance threshold.
+        """
+        results = index.consult(topic, top_k=10, min_score=0.2)
+        if not results:
+            return _bounded_json({
+                "status": "no_related_knowledge",
+                "topic": topic,
+                "claims_indexed": index.claim_count,
+                "backend": index.backend,
+                "message": "No recorded knowledge related to this topic.",
+            }, max_response_size)
+        return _bounded_json({
+            "status": "related_knowledge_found",
+            "count": len(results),
+            "backend": index.backend,
+            "candidates": results,
+            "caveat": "Broad orientation view. Use lc_consult with specific "
+                      "uncertainties for targeted retrieval.",
+        }, max_response_size)
+
+    return index
 
 
 def main():
@@ -206,12 +305,20 @@ def main():
         sys.exit(0)
 
     max_size = DEFAULT_MAX_RESPONSE_SIZE
+    embedding_model = None
+    enable_consultation = True
     args = []
     i = 1
     while i < len(sys.argv):
         if sys.argv[i] == "--max-response-size" and i + 1 < len(sys.argv):
             max_size = int(sys.argv[i + 1])
             i += 2
+        elif sys.argv[i] == "--embedding-model" and i + 1 < len(sys.argv):
+            embedding_model = sys.argv[i + 1]
+            i += 2
+        elif sys.argv[i] == "--no-consultation":
+            enable_consultation = False
+            i += 1
         elif not sys.argv[i].startswith("-"):
             args.append(sys.argv[i])
             i += 1
@@ -221,7 +328,12 @@ def main():
     dirs = [Path(a) for a in args]
     if not dirs:
         print("Usage: python -m learning_contract.mcp_server "
-              "/path/to/store [...]", file=sys.stderr)
+              "/path/to/store [...]\n"
+              "Options:\n"
+              "  --embedding-model MODEL  Enable embedding retrieval\n"
+              "  --no-consultation        Disable consultation tools\n"
+              "  --max-response-size N    Max JSON response bytes",
+              file=sys.stderr)
         sys.exit(1)
 
     for d in dirs:
@@ -229,7 +341,12 @@ def main():
             print(f"Not a directory: {d}", file=sys.stderr)
             sys.exit(1)
 
-    server = create_server(dirs, max_response_size=max_size)
+    server = create_server(
+        dirs,
+        max_response_size=max_size,
+        enable_consultation=enable_consultation,
+        embedding_model=embedding_model,
+    )
     server.run(transport="stdio")
 
 

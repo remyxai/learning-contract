@@ -19,7 +19,7 @@ jobs:
       - name: Install
         run: pip install -e ".[test]"
       - name: Run tests
-        run: python -m pytest tests/ -q --tb=short --ignore=tests/test_mcp_integration.py
+        run: python -m pytest tests/ -q --tb=short --ignore=tests/test_mcp_integration.py --ignore=tests/test_consultation_integration.py
       - name: Validate schemas
         run: python -c "from learning_contract.schema import SCHEMAS, RECORD_TYPES; assert len(SCHEMAS) == 9; assert len(RECORD_TYPES) == 9; print('9 record types validated')"
       - name: Validate bundle fixture
@@ -48,9 +48,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install with MCP
-        run: pip install -e ".[test,mcp]" pytest-asyncio
-      - name: MCP integration tests
-        run: python -m pytest tests/test_mcp_integration.py -v --tb=short
+      - name: Install with MCP and consultation extras
+        run: pip install -e ".[test,mcp,consult]" pytest-asyncio
+      - name: Cache embedding model for offline retrieval tests
+        run: python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2'); print('Model cached')"
+      - name: MCP and consultation integration tests
+        run: python -m pytest tests/test_mcp_integration.py tests/test_consultation_integration.py tests/test_consultation.py -v --tb=short
       - name: Producer-consumer example
         run: python examples/producer_consumer.py
+      - name: Longitudinal workflow example
+        run: python examples/longitudinal_workflow.py
