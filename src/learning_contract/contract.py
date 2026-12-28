@@ -100,24 +100,16 @@ class Contract:
     # acceptance criteria
     # ------------------------------------------------------------------
     def validate(self) -> list:
-        """Referential integrity + schema re-validation across all records."""
+        """Referential integrity + schema re-validation across all records.
+
+        KnowledgeApplication claim-version consistency is enforced per
+        record by `_check_refs`, not here.
+        """
         problems = []
         for rtype in RECORD_TYPES:
             for rid, rec in self._load(rtype).items():
                 problems += [f"{rtype}/{rid}: {v}" for v in validate_record(rec)]
                 problems += self._check_refs(rtype, rec)
-            # Claim-version validation for KnowledgeApplication
-            if rtype == "knowledge_application":
-                for rid, rec in self._load(rtype).items():
-                    claim_id = rec.get("knowledge_claim_id")
-                    claim_ver = rec.get("knowledge_claim_version")
-                    if claim_id and claim_ver:
-                        claim = self.get("knowledge_claim", claim_id)
-                        if claim and str(claim.get("version")) != str(claim_ver):
-                            problems.append(
-                                f"{rtype}/{rec['id']}: knowledge_claim_version "
-                                f"{claim_ver!r} does not match claim {claim_id}'s "
-                                f"version {claim.get('version')!r}")
         return problems
 
     def diagnostics(self) -> list:
