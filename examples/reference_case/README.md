@@ -24,7 +24,10 @@ dependency impact.
 ## Run it
 
 ```bash
-pip install learning-contract[mcp] mcp
+# the store, validation, consultation, and impact checks run against the
+# released package (0.1.0a2); `Contract.diagnostics()` additionally requires
+# installing from source at or after commit with PR #9
+pip install learning-contract[mcp] && pip install mcp
 
 # capture postcondition: canonical persistence + normative validation +
 # consumer accessibility — prints CAPTURE VERIFIED only if all three hold

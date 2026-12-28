@@ -26,12 +26,12 @@ from pathlib import Path
 from learning_contract.access import StoreAccessor
 from learning_contract.consultation import ConsultationIndex
 from learning_contract.contract import Contract
+from learning_contract.schema import RECORD_TYPES
 
-CANONICAL_TYPES = (
-    "decision_points", "interventions", "observations", "knowledge_claims",
-    "knowledge_applications", "outcomes", "adjudications",
-    "evidence_validities", "evidences",
-)
+# canonical filenames derived from the LC record-type definitions
+# (never hardcoded; matches Contract._path's f"{rtype}s.jsonl" exactly,
+# including the non-uniform evidence_validitys.jsonl)
+CANONICAL_TYPES = RECORD_TYPES
 
 
 def check_canonical(d: Path):
@@ -39,7 +39,7 @@ def check_canonical(d: Path):
     jsonl = {p.name for p in d.glob("*.jsonl")}
     if not jsonl:
         problems.append(f"{d}: no records persisted")
-    non_canonical = jsonl - {t + ".jsonl" for t in CANONICAL_TYPES}
+    non_canonical = jsonl - {f"{t}s.jsonl" for t in CANONICAL_TYPES}
     if non_canonical:
         problems.append(
             f"{d}: non-canonical filenames {sorted(non_canonical)} — records "
