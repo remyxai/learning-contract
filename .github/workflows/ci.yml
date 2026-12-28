@@ -58,3 +58,22 @@ jobs:
         run: python examples/producer_consumer.py
       - name: Longitudinal workflow example
         run: python examples/longitudinal_workflow.py
+
+  reference-case:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install with MCP extras
+        run: pip install -e ".[test,mcp,consult]" pytest-asyncio
+      - name: Capture validation (canonical persistence + normative validation + accessibility)
+        run: python examples/reference_case/capture_and_verify.py examples/reference_case/store --consult "mechanism fidelity reference implementation"
+      - name: Independent MCP retrieval (deterministic client, expected claim ids)
+        run: python examples/reference_case/mcp_fresh_consumer.py
+      - name: Dependency impact after scoped correction
+        run: python examples/reference_case/check_impact.py

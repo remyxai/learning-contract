@@ -45,10 +45,14 @@ async def main():
                 {"uncertainty": "mechanism pinned brief fidelity reference implementation"},
             )
             payload = json.loads(result.content[0].text)
-            hits = [r["claim"]["id"] for r in payload.get("candidates", [])][:4]
+            hits = [r["claim"]["id"] for r in payload.get("candidates", [])]
             print(f"LC_CONSULT: backend={payload.get('backend')} claims_indexed={payload.get('claims_indexed')}")
-            print(f"  top hits: {hits}")
-            assert hits, "independent consumer must retrieve relevant findings"
+            print(f"  top hits: {hits[:4]}")
+            # accessibility against EXPECTED claim ids, not arbitrary nonempty retrieval
+            assert payload.get("claims_indexed") == 6, payload.get("claims_indexed")
+            for expected in ("kc_brief_pinned_math_carries_fidelity_without_reference_access",
+                             "kc_numeric_equivalence_audit_method"):
+                assert expected in hits, f"expected claim {expected} not retrieved"
 
             # second tool — store overview (topic-scoped; the fresh consumer
             # learns the argument surface from tools/list, as intended)
@@ -57,6 +61,7 @@ async def main():
             overview = json.loads(result2.content[0].text)
             print(f"LC_WHAT_DO_WE_KNOW(fidelity): status={overview.get('status')} "
                   f"count={overview.get('count')}")
+            assert overview.get("count") == 3, overview.get("count")
 
             # a second uncertainty: the correction-and-impact story
             result3 = await session.call_tool(
@@ -64,9 +69,11 @@ async def main():
                 {"uncertainty": "never-worse guarantee scope hurt conditions"},
             )
             payload3 = json.loads(result3.content[0].text)
-            hits3 = [r["claim"]["id"] for r in payload3.get("candidates", [])][:3]
-            print(f"LC_CONSULT #2: {hits3}")
-            assert "kc_rankkv_reranking_safe_inert" in hits3
+            hits3 = [r["claim"]["id"] for r in payload3.get("candidates", [])]
+            print(f"LC_CONSULT #2: {hits3[:3]}")
+            for expected in ("kc_rankkv_reranking_safe_inert",
+                             "kc_rankkv_never_worse_guarantee"):
+                assert expected in hits3, f"expected claim {expected} not retrieved"
 
             print("\nINDEPENDENT ACCESS VERIFIED: deterministic MCP client "
                   "discovered the interface and retrieved campaign findings "
