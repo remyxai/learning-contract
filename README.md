@@ -165,3 +165,13 @@ dependencies. Report security issues via
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Lifecycle position
+
+Learning Contract is the knowledge layer of the Remyx engineering lifecycle:
+Outrider discovers and implements improvements, Investigate establishes what
+justifies an engineering decision, Validate measures consequences — and this
+project preserves and exercises the knowledge that work produces. A shared
+reference case (the `pwling_v2` fidelity-loop: brief → branch → audit →
+validated store → independent consultation) is documented in the consolidation
+workspace and exercises all four layers without runtime coupling.
