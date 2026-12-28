@@ -100,24 +100,41 @@ class Contract:
     # acceptance criteria
     # ------------------------------------------------------------------
     def validate(self) -> list:
-        """Referential integrity + schema re-validation across all records."""
+        """Referential integrity + schema re-validation across all records.
+
+        KnowledgeApplication claim-version consistency is enforced per
+        record by `_check_refs`, not here.
+        """
         problems = []
         for rtype in RECORD_TYPES:
             for rid, rec in self._load(rtype).items():
                 problems += [f"{rtype}/{rid}: {v}" for v in validate_record(rec)]
                 problems += self._check_refs(rtype, rec)
-        # Claim-version validation for KnowledgeApplication
-        if rtype == "knowledge_application":
-            claim_id = rec.get("knowledge_claim_id")
-            claim_ver = rec.get("knowledge_claim_version")
-            if claim_id and claim_ver:
-                claim = self.get("knowledge_claim", claim_id)
-                if claim and str(claim.get("version")) != str(claim_ver):
-                    problems.append(
-                        f"{rtype}/{rec['id']}: knowledge_claim_version "
-                        f"{claim_ver!r} does not match claim {claim_id}'s "
-                        f"version {claim.get('version')!r}")
         return problems
+
+    def diagnostics(self) -> list:
+        """Implementation-specific, non-normative diagnostics.
+
+        Unlike :meth:`validate`, these are NOT schema-conformance failures:
+        the JSON Schemas permit any non-empty string id, so a store with
+        these characteristics remains spec-compliant. Diagnostics flag
+        shapes that are known to be fragile in practice (found in a real
+        campaign store: an id containing whitespace fragmented evidence
+        chains while passing every normative check). Never mutate records
+        to silence a diagnostic — rename explicitly with a repair note.
+        """
+        notes = []
+        for rtype in RECORD_TYPES:
+            for rid, rec in self._load(rtype).items():
+                if not isinstance(rid, str) or not rid:
+                    continue
+                if rid != rid.strip() or any(c.isspace() for c in rid):
+                    notes.append(
+                        f"{rtype}/{rid}: id-format diagnostic (non-normative): "
+                        "id contains leading/trailing/certain whitespace; "
+                        "cross-references remain spec-compliant but are "
+                        "fragile in tooling that splits or trims identifiers")
+        return notes
 
     # Explicit reference specification per record type and field.
     # Each entry maps (record_type, field) -> target_type or None.

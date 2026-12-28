@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### ID-format diagnostics (non-normative)
+
+`Contract.diagnostics()` flags ids containing whitespace. Compatibility:
+the JSON Schemas permit any non-empty string id, so `validate()` still
+accepts such stores — this is an implementation-specific diagnostic, not a
+conformance change. Ids are never normalized or mutated; rename explicitly
+with a repair note. Motivated by a real campaign store where a
+whitespace-containing id fragmented evidence chains while passing every
+normative check.
+
 ## v0.1.0a1 (2026-12-24)
 
 Initial public alpha.

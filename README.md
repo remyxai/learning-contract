@@ -165,3 +165,21 @@ dependencies. Report security issues via
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Lifecycle position
+
+Learning Contract is the knowledge layer of the Remyx engineering lifecycle:
+Outrider discovers and implements improvements, Investigate establishes what
+justifies an engineering decision, Validate measures consequences — and this
+project preserves and exercises the knowledge that work produces.
+
+A worked reference case (brief → implementation branch → independent
+verification → validated store → independent retrieval → scoped correction
+with dependency impact) lives in [`examples/reference_case/`](examples/reference_case/).
+Capability status, stated precisely: Outrider dispatch, Investigate-gated
+verification, Learning Contract capture/validation/consultation/impact are
+demonstrated end-to-end there; Validate was exercised via standalone
+comparison scripts rather than the Validate product (a known integration
+gap), and the application decision in the source campaign was human-authored
+— the MCP consumer in the example is deterministic and demonstrates
+interoperability, not autonomous judgment.
