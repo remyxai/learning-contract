@@ -187,6 +187,28 @@ class Contract:
                 continue
             refs = [value] if isinstance(value, str) else (value if isinstance(value, list) else [])
             for vid in refs:
+                # Unknown markers may appear INSIDE list-typed reference
+                # fields (e.g. decision_point.evidence_known = [{"status":
+                # "no_evidence_registered"}] when a decision preceded any
+                # committed design). Skip ONLY well-formed markers — a
+                # proper unknown marker is a dict carrying "status".
+                # Anything else that is not a string (ints, marker-less
+                # dicts, None) is a MALFORMED reference and is reported,
+                # never silently skipped.
+                if isinstance(vid, dict):
+                    if _is_unknown(vid):
+                        continue
+                    problems.append(
+                        f"{rtype}/{rec['id']}: malformed {field} entry "
+                        f"(dict without 'status'): {vid!r}")
+                    continue
+                if vid is None:
+                    continue  # entry-level absence, not malformed
+                if not isinstance(vid, str):
+                    problems.append(
+                        f"{rtype}/{rec['id']}: malformed {field} entry "
+                        f"(non-string id): {vid!r}")
+                    continue
                 if target_kind == "observation_or_evidence":
                     if self._resolve_ref(vid) is None:
                         problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid}")
