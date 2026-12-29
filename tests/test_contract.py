@@ -195,3 +195,39 @@ def test_unknown_marker_inside_ref_list_does_not_crash_or_dangle(tmp_path):
           created_at="2026-12-29T00:00:00+00:00")
     problems = c.validate()
     assert problems == [], problems
+
+
+def test_ref_list_marker_and_malformed_handling(tmp_path):
+    """Positive AND negative cases for list-typed reference fields:
+    well-formed unknown markers skip; malformed entries (int, dict
+    without 'status') are REPORTED, never silently skipped; genuine
+    dangling string refs still dangle."""
+    from learning_contract.contract import Contract
+    c = Contract(tmp_path, create=True)
+    # well-formed marker: valid
+    c.add("decision_point",
+          id="dp_ok", investigation_id="inv_x", objective="o",
+          evidence_known=[{"status": "no_evidence_registered"}],
+          eligible_actions=[{"status": "not_yet"}], uncertainty_summary="u",
+          selected_action={"status": "not_yet"},
+          selection_rationale="r", sequence="s",
+          selection_policy="p", selection_policy_version="0",
+          created_at="2026-12-29T00:00:00+00:00")
+    # malformed int entry + dict-without-status + genuine dangling ref
+    c._append("decision_point", {
+          "record_type": "decision_point",
+          "id": "dp_bad", "investigation_id": "inv_x", "objective=": "o",
+          "objective": "o",
+          "evidence_known": [123, {"no_status": True}, "obs_nonexistent"],
+          "eligible_actions": [{"status": "not_yet"}],
+          "uncertainty_summary": "u",
+          "selected_action": {"status": "not_yet"},
+          "selection_rationale": "r", "sequence": "s",
+          "selection_policy": "p", "selection_policy_version": "0",
+          "created_at": "2026-12-29T00:00:00+00:00"})
+    problems = c.validate()
+    joined = " | ".join(problems)
+    assert "dp_bad" in joined and "malformed" in joined, problems
+    assert "non-string id" in joined and "without 'status'" in joined, problems
+    assert "dangling evidence_known -> obs_nonexistent" in joined, problems
+    assert not any("dp_ok" in p for p in problems), problems
