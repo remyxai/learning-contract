@@ -173,3 +173,22 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_unknown_marker_inside_ref_list_does_not_crash_or_dangle(tmp_path):
+    """List-typed reference fields may legitimately carry an unknown
+    marker entry (decision_point.evidence_known = [{"status":
+    "no_evidence_registered"}] for decisions that preceded any committed
+    design). Validation must skip the marker, not hash it (unhashable
+    dict) and not report it dangling."""
+    from learning_contract.contract import Contract
+    c = Contract(tmp_path, create=True)
+    c.add("decision_point",
+          id="dp1", investigation_id="inv_x", objective="decide",
+          evidence_known=[{"status": "no_evidence_registered"}],
+          eligible_actions=[], uncertainty_summary="u",
+          selected_action={"status": "not_yet"},
+          selection_rationale=None,
+          created_at="2026-12-29T00:00:00+00:00")
+    problems = c.validate()
+    assert problems == [], problems

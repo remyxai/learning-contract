@@ -187,6 +187,13 @@ class Contract:
                 continue
             refs = [value] if isinstance(value, str) else (value if isinstance(value, list) else [])
             for vid in refs:
+                # Unknown markers may appear INSIDE list-typed reference
+                # fields (e.g. decision_point.evidence_known = [{"status":
+                # "no_evidence_registered"}] when a decision preceded any
+                # committed design). They are not ids — skip them like the
+                # scalar unknown case above instead of hashing them.
+                if not isinstance(vid, str) or _is_unknown(vid):
+                    continue
                 if target_kind == "observation_or_evidence":
                     if self._resolve_ref(vid) is None:
                         problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {vid}")
