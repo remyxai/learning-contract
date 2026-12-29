@@ -186,9 +186,12 @@ def test_unknown_marker_inside_ref_list_does_not_crash_or_dangle(tmp_path):
     c.add("decision_point",
           id="dp1", investigation_id="inv_x", objective="decide",
           evidence_known=[{"status": "no_evidence_registered"}],
-          eligible_actions=[], uncertainty_summary="u",
+          eligible_actions=[{"status": "not_yet"}], uncertainty_summary="u",
           selected_action={"status": "not_yet"},
-          selection_rationale=None,
+          selection_rationale="none recorded",
+          sequence="s1",
+          selection_policy="unstructured",
+          selection_policy_version="0",
           created_at="2026-12-29T00:00:00+00:00")
     problems = c.validate()
     assert problems == [], problems
