@@ -119,7 +119,7 @@ class Contract:
         """Records of `rtype` with no lifecycle edge — the live view.
 
         Standalone consumers that must not re-derive lifecycle policy (the
-        REMYX-442 interoperability requirement) read this instead of
+        duplicate-capture interoperability requirement) read this instead of
         all(): two historically duplicated claims produce exactly one
         active finding here, with the duplicate still reachable via
         get()/all() for audit.
@@ -190,8 +190,8 @@ class Contract:
         # KnowledgeClaim
         ("knowledge_claim", "source_evidence_refs"): "observation_or_evidence",
         ("knowledge_claim", "supersedes"): "knowledge_claim",
-        # duplicate_of: explicit lifecycle-reference contract (REMYX-442
-        # interop). The producer (investigate's reconcile/export) marks a
+        # duplicate_of: explicit lifecycle-reference contract. The
+        # producer (investigate's reconcile/export) marks a
         # re-recorded copy of an already-captured claim; the target must
         # exist in the contract. Semantics: duplicate_of retires a record
         # from the ACTIVE set while keeping it historically inspectable.
@@ -273,7 +273,7 @@ class Contract:
             if target and not _is_unknown(target) and (rtype, edge) not in self.REFERENCE_SPEC:
                 if self.get(rtype, target) is None:
                     problems.append(f"{rtype}/{rec['id']}: dangling {edge} -> {rtype}/{target}")
-        # duplicate_of integrity (REMYX-442 interop, review hardening): a
+        # duplicate_of integrity (hardening): a
         # duplicate is a re-capture of the SAME claim — the target must be
         # another record, materially the same capture, and the edge chain
         # must terminate (no cycles).

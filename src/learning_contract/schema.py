@@ -165,7 +165,7 @@ SCHEMAS = {
         "exclusion_conditions": (True, False),
         "adjudication_status": (True, False),  # unadjudicated | adjudicated | disputed
         "supersedes": (False, False),           # knowledge_claim id
-        # REMYX-442 interop: marks THIS record as a re-captured copy of the
+        # Marks THIS record as a re-captured copy of the
         # referenced claim (deterministic capture identity). Retires the
         # record from the active set (see Contract.active_claims) while
         # keeping it historically inspectable. Never used for distinct

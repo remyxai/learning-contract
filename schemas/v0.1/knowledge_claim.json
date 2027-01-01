@@ -64,7 +64,7 @@
     "supersedes": {},
     "duplicate_of": {
       "type": "string",
-      "description": "REMYX-442 interop: THIS record is a re-captured copy of the referenced claim (deterministic capture identity). Retires the record from the active set (Contract.active_claims) while keeping it historically inspectable. Never used for distinct provenance \u2014 different source_evidence_refs is a DIFFERENT claim. Must reference an existing knowledge_claim in the same contract; self-references and cycles are validation problems."
+      "description": "THIS record is a re-captured copy of the referenced claim (deterministic capture identity). Retires the record from the active set (Contract.active_claims) while keeping it historically inspectable. Never used for distinct provenance \u2014 different source_evidence_refs is a DIFFERENT claim. Must reference an existing knowledge_claim in the same contract; self-references and cycles are validation problems."
     }
   },
   "required": [

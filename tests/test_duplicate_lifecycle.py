@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""REMYX-442 interoperability — the portable duplicate lifecycle.
+"""Duplicate-capture interoperability — the portable duplicate lifecycle.
 
 The producer (investigate reconcile/export) marks re-captured claims with
 duplicate_of; this package owns the consumer side of the contract:
@@ -137,9 +137,8 @@ def _check(problems, needle):
 
 
 def _review_hardening():
-    """Approver review (2027-01-01): self-links, cycles, incompatible
-    duplicate identity, and duplicate retirement after canonical
-    supersession."""
+    """Review hardening: self-links, cycles, incompatible duplicate
+    identity, and duplicate retirement after canonical supersession."""
     global PASS, FAIL
     print("=== review hardening: self-links, cycles, identity, retirement ===")
     c, tmp = fresh_contract()

@@ -83,7 +83,7 @@ References resolve according to the record type and field:
 | `supporting_evidence_refs` | Observation OR Evidence | Adjudication basis |
 | `governing_design` | Evidence | Must be a committed design_document |
 | `superseded_by` | Same record type | Supersession within a type |
-| `duplicate_of` | KnowledgeClaim | Duplicate lifecycle (REMYX-442 interop) |
+| `duplicate_of` | KnowledgeClaim | Duplicate lifecycle (re-captured copy) |
 | `knowledge_claim_id` | KnowledgeClaim | Application target |
 | `decision_point_id` | DecisionPoint | |
 
