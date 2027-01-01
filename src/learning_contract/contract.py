@@ -96,6 +96,40 @@ class Contract:
     def all(self, rtype: str) -> list:
         return list(self._load(rtype).values())
 
+    # Lifecycle back-edges that retire a record from the active knowledge
+    # set while keeping it historically inspectable via all()/get().
+    LIFECYCLE_EDGES = ("superseded_by", "duplicate_of")
+
+    def is_active(record: dict) -> bool:
+        """True when no lifecycle edge retires this record.
+
+        The producer-consumer contract for claim lifecycle: superseded_by
+        (explicit correction) and duplicate_of (deterministic re-capture of
+        the same claim identity) both remove a record from the ACTIVE set.
+        Neither deletes it — the history stays inspectable. duplicate_of
+        never implies independent corroboration: it marks re-recorded
+        copies, and claims with distinct provenance remain distinct
+        records (and distinct active findings).
+        """
+        return not any(record.get(e) for e in Contract.LIFECYCLE_EDGES)
+
+    is_active = staticmethod(is_active)
+
+    def active(self, rtype: str) -> list:
+        """Records of `rtype` with no lifecycle edge — the live view.
+
+        Standalone consumers that must not re-derive lifecycle policy (the
+        REMYX-442 interoperability requirement) read this instead of
+        all(): two historically duplicated claims produce exactly one
+        active finding here, with the duplicate still reachable via
+        get()/all() for audit.
+        """
+        return [rec for rec in self.all(rtype) if self.is_active(rec)]
+
+    def active_claims(self) -> list:
+        """active("knowledge_claim") — the common case, named for readers."""
+        return self.active("knowledge_claim")
+
     # ------------------------------------------------------------------
     # acceptance criteria
     # ------------------------------------------------------------------
@@ -156,6 +190,15 @@ class Contract:
         # KnowledgeClaim
         ("knowledge_claim", "source_evidence_refs"): "observation_or_evidence",
         ("knowledge_claim", "supersedes"): "knowledge_claim",
+        # duplicate_of: explicit lifecycle-reference contract (REMYX-442
+        # interop). The producer (investigate's reconcile/export) marks a
+        # re-recorded copy of an already-captured claim; the target must
+        # exist in the contract. Semantics: duplicate_of retires a record
+        # from the ACTIVE set while keeping it historically inspectable.
+        # Distinct provenance (different source refs, applicability or
+        # scope) is NEVER folded into this marker — deterministic capture
+        # identity only, so it never implies independent corroboration.
+        ("knowledge_claim", "duplicate_of"): "knowledge_claim",
         # KnowledgeApplication
         ("knowledge_application", "knowledge_claim_id"): "knowledge_claim",
         ("knowledge_application", "target_decision_id"): "decision_point",
@@ -222,11 +265,14 @@ class Contract:
                 else:
                     if self.get(target_kind, vid) is None:
                         problems.append(f"{rtype}/{rec['id']}: dangling {field} -> {target_kind}/{vid}")
-        # superseded_by within same type (not in REFERENCE_SPEC for most types)
-        sb = rec.get("superseded_by")
-        if sb and not _is_unknown(sb) and (rtype, "superseded_by") not in self.REFERENCE_SPEC:
-            if self.get(rtype, sb) is None:
-                problems.append(f"{rtype}/{rec['id']}: dangling superseded_by -> {rtype}/{sb}")
+        # Lifecycle back-edges within the same type (not in REFERENCE_SPEC
+        # for most types): superseded_by everywhere it appears, duplicate_of
+        # defensively for types beyond knowledge_claim where it is specified.
+        for edge in ("superseded_by", "duplicate_of"):
+            target = rec.get(edge)
+            if target and not _is_unknown(target) and (rtype, edge) not in self.REFERENCE_SPEC:
+                if self.get(rtype, target) is None:
+                    problems.append(f"{rtype}/{rec['id']}: dangling {edge} -> {rtype}/{target}")
         # Claim-version validation for KnowledgeApplication
         if rtype == "knowledge_application":
             claim_id = rec.get("knowledge_claim_id")
