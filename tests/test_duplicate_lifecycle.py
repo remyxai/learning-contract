@@ -215,9 +215,70 @@ def _review_hardening():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _review_round2():
+    """Second review round: duplicate identity must cover the documented
+    capture identity (evidence, applicability, exclusions), and
+    StoreAccessor.filter must project the same active view as
+    Contract.active_claims."""
+    global PASS, FAIL
+    print("=== review round 2: full capture identity ===")
+    # Same statement, DIFFERENT evidence: must NOT be markable as a duplicate.
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        add_obs(c, "obs-2")
+        add_claim(c, "kc-e1", source_evidence_refs=["obs-1"])
+        add_claim(c, "kc-e2", source_evidence_refs=["obs-2"],
+                  duplicate_of="kc-e1")
+        _r2a = _check(c.validate(), "source_evidence_refs")
+        print(f"  {'PASS' if _r2a else 'FAIL'} same wording, different evidence: duplicate rejected")
+        PASS, FAIL = (PASS + 1, FAIL) if _r2a else (PASS, FAIL + 1)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # Same statement, different applicability / exclusions.
+    for field, value in (("applicability_conditions", "other regime"),
+                         ("exclusion_conditions", "not none")):
+        c, tmp = fresh_contract()
+        try:
+            add_obs(c, "obs-1")
+            add_claim(c, "kc-a")
+            add_claim(c, "kc-b", duplicate_of="kc-a", **{field: value})
+            _r2b = _check(c.validate(), field)
+            print(f"  {'PASS' if _r2b else 'FAIL'} same wording, different {field}: duplicate rejected")
+            PASS, FAIL = (PASS + 1, FAIL) if _r2b else (PASS, FAIL + 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    print("=== review round 2: StoreAccessor active projection ===")
+    from learning_contract.access import StoreAccessor
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        canonical = add_claim(c, "kc-c")
+        dup = add_claim(c, "kc-d", duplicate_of=canonical)
+        sup = add_claim(c, "kc-s", superseded_by=canonical)
+
+        acc = StoreAccessor(tmp)
+        default_active = {r["id"] for r in acc.filter("knowledge_claim")}
+        package_active = {r["id"] for r in c.active_claims()}
+        _r2c = default_active == package_active == {canonical}
+        print(f"  {'PASS' if _r2c else 'FAIL'} StoreAccessor.filter default == active_claims ({default_active})")
+        PASS, FAIL = (PASS + 1, FAIL) if _r2c else (PASS, FAIL + 1)
+
+        historical = {r["id"] for r in
+                      acc.filter("knowledge_claim", include_superseded=True)}
+        _r2d = historical == {canonical, dup, sup}
+        print(f"  {'PASS' if _r2d else 'FAIL'} include_superseded=True keeps the audit trail ({len(historical)} records)")
+        PASS, FAIL = (PASS + 1, FAIL) if _r2d else (PASS, FAIL + 1)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     _base_main()
     _review_hardening()
+    _review_round2()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

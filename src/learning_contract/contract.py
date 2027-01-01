@@ -32,6 +32,18 @@ class ContractError(Exception):
     pass
 
 
+# Fields that constitute a knowledge claim's CAPTURE IDENTITY. A
+# duplicate_of edge is valid only when every one of these agrees with the
+# target — same wording alone is not the same claim.
+_CAPTURE_IDENTITY_FIELDS = (
+    "statement",
+    "knowledge_type",
+    "source_evidence_refs",
+    "applicability_conditions",
+    "exclusion_conditions",
+)
+
+
 class Contract:
     """A learning contract store. Create with a directory; records append."""
 
@@ -286,29 +298,39 @@ class Contract:
                         problems.append(
                             f"knowledge_claim/{rec['id']}: self-referencing "
                             f"duplicate_of -> {dup}")
-                    elif (target_rec.get("statement") != rec.get("statement")
-                          or target_rec.get("knowledge_type")
-                          != rec.get("knowledge_type")):
-                        problems.append(
-                            f"knowledge_claim/{rec['id']}: duplicate_of "
-                            f"target {dup} is a materially different claim "
-                            "(statement/knowledge_type mismatch) — "
-                            "duplicates are re-captures of the SAME claim; "
-                            "distinct provenance belongs in a distinct claim")
                     else:
-                        seen = {rec.get("id")}
-                        cur = target_rec
-                        while cur is not None:
-                            cid = cur.get("id")
-                            if cid in seen:
-                                problems.append(
-                                    f"knowledge_claim/{rec['id']}: "
-                                    f"duplicate_of cycle through {cid}")
-                                break
-                            seen.add(cid)
-                            nxt = cur.get("duplicate_of")
-                            cur = (self.get("knowledge_claim", nxt)
-                                   if nxt else None)
+                        # The documented capture identity: two claims are
+                        # the same capture only when ALL of these agree.
+                        # Checking just statement/knowledge_type let an
+                        # identically-worded claim with different evidence,
+                        # applicability or exclusions be marked a duplicate —
+                        # suppressing a legitimately distinct finding.
+                        mismatched = [
+                            f for f in _CAPTURE_IDENTITY_FIELDS
+                            if target_rec.get(f) != rec.get(f)
+                        ]
+                        if mismatched:
+                            problems.append(
+                                f"knowledge_claim/{rec['id']}: duplicate_of "
+                                f"target {dup} is a materially different "
+                                f"claim ({'/'.join(mismatched)} mismatch) — "
+                                "duplicates are re-captures of the SAME "
+                                "claim; distinct provenance, applicability "
+                                "or exclusions belong in a distinct claim")
+                        else:
+                            seen = {rec.get("id")}
+                            cur = target_rec
+                            while cur is not None:
+                                cid = cur.get("id")
+                                if cid in seen:
+                                    problems.append(
+                                        f"knowledge_claim/{rec['id']}: "
+                                        f"duplicate_of cycle through {cid}")
+                                    break
+                                seen.add(cid)
+                                nxt = cur.get("duplicate_of")
+                                cur = (self.get("knowledge_claim", nxt)
+                                       if nxt else None)
         # Claim-version validation for KnowledgeApplication
         if rtype == "knowledge_application":
             claim_id = rec.get("knowledge_claim_id")
