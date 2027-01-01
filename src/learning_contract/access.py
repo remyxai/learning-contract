@@ -1,8 +1,8 @@
 """Read-only access operations for Learning Contract stores.
 
 Five deterministic primitives for knowledge maintenance — no model calls,
-no network access, no write operations.  Motivated by the MinHash R4 and
-Garak G0/G3/G4 campaign findings (REMYX-430).
+no network access, no write operations.  Motivated by findings from real
+red-team and retrieval-failure campaigns.
 
 Ambiguity policy
 ~~~~~~~~~~~~~~~~
