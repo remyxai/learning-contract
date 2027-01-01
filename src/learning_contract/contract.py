@@ -273,6 +273,42 @@ class Contract:
             if target and not _is_unknown(target) and (rtype, edge) not in self.REFERENCE_SPEC:
                 if self.get(rtype, target) is None:
                     problems.append(f"{rtype}/{rec['id']}: dangling {edge} -> {rtype}/{target}")
+        # duplicate_of integrity (REMYX-442 interop, review hardening): a
+        # duplicate is a re-capture of the SAME claim — the target must be
+        # another record, materially the same capture, and the edge chain
+        # must terminate (no cycles).
+        if rtype == "knowledge_claim":
+            dup = rec.get("duplicate_of")
+            if dup and not _is_unknown(dup) and isinstance(dup, str):
+                target_rec = self.get("knowledge_claim", dup)
+                if target_rec is not None:
+                    if dup == rec.get("id"):
+                        problems.append(
+                            f"knowledge_claim/{rec['id']}: self-referencing "
+                            f"duplicate_of -> {dup}")
+                    elif (target_rec.get("statement") != rec.get("statement")
+                          or target_rec.get("knowledge_type")
+                          != rec.get("knowledge_type")):
+                        problems.append(
+                            f"knowledge_claim/{rec['id']}: duplicate_of "
+                            f"target {dup} is a materially different claim "
+                            "(statement/knowledge_type mismatch) — "
+                            "duplicates are re-captures of the SAME claim; "
+                            "distinct provenance belongs in a distinct claim")
+                    else:
+                        seen = {rec.get("id")}
+                        cur = target_rec
+                        while cur is not None:
+                            cid = cur.get("id")
+                            if cid in seen:
+                                problems.append(
+                                    f"knowledge_claim/{rec['id']}: "
+                                    f"duplicate_of cycle through {cid}")
+                                break
+                            seen.add(cid)
+                            nxt = cur.get("duplicate_of")
+                            cur = (self.get("knowledge_claim", nxt)
+                                   if nxt else None)
         # Claim-version validation for KnowledgeApplication
         if rtype == "knowledge_application":
             claim_id = rec.get("knowledge_claim_id")

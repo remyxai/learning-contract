@@ -66,7 +66,7 @@ def add_claim(c, cid, **over):
     return c.add("knowledge_claim", id=cid, version=1, **fields)
 
 
-def main() -> int:
+def _base_main() -> int:
     print("=== duplicate_of reference integrity ===")
     c, tmp = fresh_contract()
     try:
@@ -129,6 +129,96 @@ def main() -> int:
     check("unknown-marker edge still retires (it IS a duplicate marker)",
           not Contract.is_active({"id": "x", "duplicate_of": {"status": "unknown"}}))
 
+    return 1 if FAIL else 0
+
+
+def _check(problems, needle):
+    return any(needle in p for p in problems)
+
+
+def _review_hardening():
+    """Approver review (2027-01-01): self-links, cycles, incompatible
+    duplicate identity, and duplicate retirement after canonical
+    supersession."""
+    global PASS, FAIL
+    print("=== review hardening: self-links, cycles, identity, retirement ===")
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        canonical = add_claim(c, "kc-canonical")
+        add_claim(c, "kc-self", duplicate_of="kc-self")
+        _check_self = _check(c.validate(), "self-referencing")
+        print(f"  {'PASS' if _check_self else 'FAIL'} self-referencing duplicate_of reported")
+        if not _check_self:
+            FAIL += 1
+        else:
+            PASS += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # cycle: A -> B -> A
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        add_claim(c, "kc-a", duplicate_of="kc-b")
+        add_claim(c, "kc-b", duplicate_of="kc-a")
+        _check_cycle = _check(c.validate(), "cycle")
+        print(f"  {'PASS' if _check_cycle else 'FAIL'} duplicate_of cycle reported")
+        if _check_cycle:
+            PASS += 1
+        else:
+            FAIL += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # materially different capture identity
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        add_claim(c, "kc-canonical")
+        add_claim(c, "kc-diff", duplicate_of="kc-canonical",
+                  statement="A COMPLETELY different finding.")
+        _check_ident = _check(c.validate(), "materially different")
+        print(f"  {'PASS' if _check_ident else 'FAIL'} duplicate against materially different claim reported")
+        if _check_ident:
+            PASS += 1
+        else:
+            FAIL += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # canonical subsequently superseded: duplicate stays retired. The real
+    # protocol shape (what investigate's exporter emits): the FORWARD
+    # supersedes edge on the successor AND the superseded_by back-edge on
+    # the predecessor.
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        canonical = add_claim(c, "kc-canonical", superseded_by="kc-v2")
+        dup = add_claim(c, "kc-dup", duplicate_of=canonical)
+        c.add("knowledge_claim", id="kc-v2", version=1,
+              statement="A verified interpretation is not a verified brief.",
+              knowledge_type="scoped_finding",
+              source_evidence_refs=["obs-1"], derivation_method="manual review",
+              applicability_conditions="brief verification",
+              exclusion_conditions="none", adjudication_status="unadjudicated",
+              supersedes=canonical)
+        active = {rec["id"] for rec in c.active_claims()}
+        _retired_ok = (active == {"kc-v2"}
+                       and c.get("knowledge_claim", dup) is not None
+                       and c.get("knowledge_claim", canonical) is not None)
+        print(f"  {'PASS' if _retired_ok else 'FAIL'} duplicate stays retired after canonical supersession")
+        if _retired_ok:
+            PASS += 1
+        else:
+            FAIL += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> int:
+    _base_main()
+    _review_hardening()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 
