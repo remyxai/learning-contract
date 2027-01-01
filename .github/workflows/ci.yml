@@ -6,6 +6,30 @@ on:
     branches: [master]
 
 jobs:
+  hygiene:
+    # Internal tracker references (ticket IDs, campaign labels) must not
+    # land in this public repo. Ratcheted: only NEWLY ADDED lines are
+    # checked, so pre-existing lines below the ratchet keep passing.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No internal tracker references in added lines
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
+            echo "no comparable base ref; skipping"; exit 0
+          fi
+          ADDED=$(git diff "$BASE" "$GITHUB_SHA" | grep -E '^\+' | grep -vE '^\+\+\+' || true)
+          LEAKS=$(printf '%s\n' "$ADDED" | grep -nE 'REMYX-[0-9]+|W#[0-9]+' || true)
+          if [ -n "$LEAKS" ]; then
+            echo "::error::internal tracker references in added lines:"
+            printf '%s\n' "$LEAKS"
+            exit 1
+          fi
+          echo "clean: no internal tracker references added"
+
   test:
     runs-on: ubuntu-latest
     strategy:

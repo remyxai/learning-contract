@@ -83,6 +83,7 @@ References resolve according to the record type and field:
 | `supporting_evidence_refs` | Observation OR Evidence | Adjudication basis |
 | `governing_design` | Evidence | Must be a committed design_document |
 | `superseded_by` | Same record type | Supersession within a type |
+| `duplicate_of` | KnowledgeClaim | Duplicate lifecycle (re-captured copy) |
 | `knowledge_claim_id` | KnowledgeClaim | Application target |
 | `decision_point_id` | DecisionPoint | |
 
@@ -191,6 +192,24 @@ supporting evidence.
 
 A knowledge system compounds errors as readily as it compounds experience.
 The contract's value depends on supporting correction, not merely preservation.
+
+### Duplicate lifecycle (`duplicate_of`)
+
+A KnowledgeClaim MAY carry `duplicate_of: <claim id>`, marking THIS record as
+a re-captured copy of the referenced claim (the same deterministic capture
+identity recorded twice — the producer-side idempotency escape hatch).
+
+- The target MUST exist in the same contract; self-references, cycles, and
+  targets that are a materially different claim (statement/knowledge_type
+  mismatch) are validation problems.
+- A duplicate is RETIRED from the active knowledge set and PRESERVED for
+  audit: consumers read `Contract.active_claims()` rather than re-deriving
+  lifecycle policy.
+- `duplicate_of` NEVER folds distinct provenance: claims with different
+  `source_evidence_refs`, applicability or scope are DIFFERENT claims, both
+  active. A duplicate is not independent corroboration.
+- Retirement is monotonic: a duplicate stays retired even if its canonical
+  record is later superseded; correction uses `superseded_by`, which composes.
 
 ## 10. Conformance
 

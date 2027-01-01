@@ -335,8 +335,10 @@ class StoreAccessor:
         """Filter records of a given type by field values.
 
         Ambiguous records (conflicting cross-store content or raw
-        duplicates) are excluded.  Superseded records are excluded
-        by default.
+        duplicates) are excluded.  RETIRED records — superseded OR
+        marked duplicate_of — are excluded by default, matching
+        Contract.active(); pass include_superseded=True for historical
+        access to the full audit trail.
         """
         if record_type not in RECORD_TYPES:
             raise ValueError(f"unknown record_type: {record_type}")
@@ -349,7 +351,8 @@ class StoreAccessor:
             if rid in self._ambiguous_ids:
                 continue
             if not include_superseded:
-                if rec.get("superseded_by") or rid in self._superseded_by:
+                if (rec.get("superseded_by") or rec.get("duplicate_of")
+                        or rid in self._superseded_by):
                     continue
             if self._matches(rec, criteria):
                 results.append(copy.deepcopy(rec))
