@@ -32,16 +32,32 @@ class ContractError(Exception):
     pass
 
 
-# Fields that constitute a knowledge claim's CAPTURE IDENTITY. A
+# Fields that constitute a knowledge claim's CAPTURE IDENTITY — kept in
+# exact agreement with the producer (investigate's claim_capture_identity):
+# same field set, same None->"" normalization, source references compared
+# ORDER-INDEPENDENTLY (the producer sorts them before hashing). A
 # duplicate_of edge is valid only when every one of these agrees with the
-# target — same wording alone is not the same claim.
+# target — same wording alone is not the same claim, and neither is a
+# different scope or category.
 _CAPTURE_IDENTITY_FIELDS = (
     "statement",
     "knowledge_type",
-    "source_evidence_refs",
+    "category",
+    "established_scope",
+    "claim_scope",
     "applicability_conditions",
     "exclusion_conditions",
+    "source_evidence_refs",
 )
+
+
+def _capture_identity_field(rec: dict, field: str):
+    """One identity field under producer normalization. Source-reference
+    lists are sorted (order is not identity); absent optionals are ""."""
+    value = rec.get(field)
+    if field == "source_evidence_refs" and isinstance(value, list):
+        return sorted(str(r) for r in value)
+    return value if value is not None else ""
 
 
 class Contract:
@@ -307,7 +323,8 @@ class Contract:
                         # suppressing a legitimately distinct finding.
                         mismatched = [
                             f for f in _CAPTURE_IDENTITY_FIELDS
-                            if target_rec.get(f) != rec.get(f)
+                            if (_capture_identity_field(target_rec, f)
+                                != _capture_identity_field(rec, f))
                         ]
                         if mismatched:
                             problems.append(

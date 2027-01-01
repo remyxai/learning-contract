@@ -275,10 +275,53 @@ def _review_round2():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _review_round3():
+    """Third review round: producer-consumer identity parity. The LC
+    validator must agree with the producer's claim_capture_identity —
+    scope/category are identity fields, and reordered source references
+    are the SAME capture."""
+    global PASS, FAIL
+    print("=== review round 3: producer identity parity ===")
+    # Scope/category differences are different captures.
+    for field, value in (("established_scope", "distinct"),
+                         ("claim_scope", "distinct"),
+                         ("category", "methodological")):
+        c, tmp = fresh_contract()
+        try:
+            add_obs(c, "obs-1")
+            add_claim(c, "kc-p")
+            add_claim(c, "kc-q", duplicate_of="kc-p", **{field: value})
+            _ok = _check(c.validate(), field)
+            print(f"  {'PASS' if _ok else 'FAIL'} different {field}: duplicate rejected")
+            PASS, FAIL = (PASS + 1, FAIL) if _ok else (PASS, FAIL + 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # Reordered source references are the SAME capture.
+    c, tmp = fresh_contract()
+    try:
+        add_obs(c, "obs-1")
+        add_obs(c, "obs-2")
+        add_claim(c, "kc-r1", source_evidence_refs=["obs-1", "obs-2"])
+        add_claim(c, "kc-r2", duplicate_of="kc-r1",
+                  source_evidence_refs=["obs-2", "obs-1"])
+        probs = [p_ for p_ in c.validate() if "duplicate_of" in p_]
+        _ok = not probs
+        print(f"  {'PASS' if _ok else 'FAIL'} reordered source refs: valid duplicate"
+              + (f" (problems: {probs})" if probs else ""))
+        PASS, FAIL = (PASS + 1, FAIL) if _ok else (PASS, FAIL + 1)
+        _active = len(c.active_claims()) == 1
+        print(f"  {'PASS' if _active else 'FAIL'} reordered refs fold to one active claim")
+        PASS, FAIL = (PASS + 1, FAIL) if _active else (PASS, FAIL + 1)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     _base_main()
     _review_hardening()
     _review_round2()
+    _review_round3()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 
